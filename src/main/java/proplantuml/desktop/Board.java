@@ -194,7 +194,7 @@ final class Board extends JComponent {
             var old=placing;placing=null;target=null;ghost=null;
             firePropertyChange("placing",old,null);actions.note("Готово");
         }
-        marquee=resize=false;connecting=bending=null;dragging=null;anchor=null;last=null;rowDrag=null;pan=false;hover=null;
+        connectorBox=null;marquee=resize=false;connecting=bending=null;dragging=null;anchor=null;last=null;rowDrag=null;pan=false;hover=null;
         viewChanged();
     }
     void pending(String text,boolean reset){
@@ -342,6 +342,57 @@ final class Board extends JComponent {
     }
     private Box hitBox(Point p){var l=hit(p,true,false);return l==null?null:l.box();}
     private Edge hitEdge(Point p){var l=hit(p,false,true);return l==null?null:l.edge();}
+    private Box connectorBox;
+
+    private Point connectorPoint(Box box){
+        return new Point((int)Math.round(ox+(box.left()+box.w())*zoom),
+                (int)Math.round(oy+box.y()*zoom));
+    }
+
+    private boolean overConnector(Point point){
+        return connectorBox!=null&&connectorPoint(connectorBox).distance(point)<=8;
+    }
+
+    private void drawGap(Graphics2D g,Rectangle2D moving){
+        double horizontal=Double.POSITIVE_INFINITY,vertical=Double.POSITIVE_INFINITY;
+        Line2D xGap=null,yGap=null;
+        for(Box box:scene.boxes()){
+            if(box==dragging||ops.ids.contains(box.node().a())||box.auxiliary())continue;
+            var other=box.rect();
+            double top=Math.max(moving.getMinY(),other.getMinY());
+            double bottom=Math.min(moving.getMaxY(),other.getMaxY());
+            double left=Math.max(moving.getMinX(),other.getMinX());
+            double right=Math.min(moving.getMaxX(),other.getMaxX());
+            if(top<bottom&&left>right&&left-right<horizontal){
+                horizontal=left-right;
+                double y=(top+bottom)/2;
+                xGap=new Line2D.Double(right,y,left,y);
+            }
+            if(left<right&&top>bottom&&top-bottom<vertical){
+                vertical=top-bottom;
+                double x=(left+right)/2;
+                yGap=new Line2D.Double(x,bottom,x,top);
+            }
+        }
+        for(var line:new Line2D[]{xGap,yGap}){
+            if(line==null)continue;
+            double gap=line.getP1().distance(line.getP2());
+            if(gap*zoom<24||gap*zoom>600)continue;
+            g.draw(line);
+            var label=(Graphics2D)g.create();
+            label.translate((line.getX1()+line.getX2())/2,(line.getY1()+line.getY2())/2);
+            label.scale(1/zoom,1/zoom);
+            label.setFont(Layout.FONT.deriveFont(12f));
+            String value=Long.toString(Math.round(gap));
+            int width=label.getFontMetrics().stringWidth(value)+10;
+            label.setColor(theme.label);
+            label.fillRoundRect(-width/2,-10,width,20,6,6);
+            label.setColor(theme.accent);
+            label.drawString(value,5-width/2,4);
+            label.dispose();
+        }
+    }
+
     private class Gestures extends MouseAdapter {
         public void mouseWheelMoved(MouseWheelEvent e){
             if(e.isControlDown()||e.isMetaDown())zoom(Math.pow(1.12,-e.getPreciseWheelRotation()),e.getX(),e.getY());
@@ -350,13 +401,19 @@ final class Board extends JComponent {
         public void mouseMoved(MouseEvent e){
             if(!ready)return;
             if(placing!=null){preview(e.getPoint());return;}
+            if(overConnector(e.getPoint())){
+                actions.note(Language.tr("Потяните маркер к другой фигуре для создания связи"));
+                setCursor(Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR));
+                return;
+            }
             var layer=hit(e.getPoint(),true,true);
             var b=layer==null?null:layer.box();
+            connectorBox=b!=null&&b.node().endpoint()&&b.h()*zoom>=32?b:null;
             hover=layer==null?null:layer.edge();
             setCursor(Cursor.getPredefinedCursor(b!=null||hover!=null?Cursor.HAND_CURSOR:Cursor.DEFAULT_CURSOR));
             repaint();
         }
-        public void mouseExited(MouseEvent e){hover=null;ghost=null;repaint();}
+        public void mouseExited(MouseEvent e){connectorBox=null;hover=null;ghost=null;repaint();}
         public void mousePressed(MouseEvent e){
             requestFocusInWindow();
             if(scene==null)return;
@@ -371,6 +428,12 @@ final class Board extends JComponent {
                 fit=false;centerView(scene.bounds().getX()+(p.x-16)/miniScale(),scene.bounds().getY()+(p.y-getHeight()+108)/miniScale());viewChanged();return;
             }
             if(ready&&!right&&!space&&SwingUtilities.isLeftMouseButton(e)){
+                if(overConnector(p)){
+                    anchor=last=p;
+                    connecting=connectorBox.node();
+                    connectorBox=null;
+                    return;
+                }
                 if(b==null&&edge==null&&e.isShiftDown()){anchor=last=p;marquee=true;return;}
                 if(b!=null&&b.node().endpoint()&&e.isAltDown()){anchor=last=p;connecting=b.node();return;}
                 if(edge!=null&&edge.relation()!=null&&edge.relation().kind()==Kind.LINK&&e.isAltDown()){
@@ -520,6 +583,7 @@ final class Board extends JComponent {
                         if(Math.abs(b.x()-r.getCenterX())*zoom<5)g.draw(new Line2D.Double(b.x(),b.y(),b.x(),r.getCenterY()));
                         if(Math.abs(b.y()-r.getCenterY())*zoom<5)g.draw(new Line2D.Double(b.x(),b.y(),r.getCenterX(),b.y()));
                     }
+                    if(ops.ids.size()<=1)drawGap(g,r);
                     for(Box b:ops.selected())if(b!=dragging)g.draw(new Rectangle2D.Double(b.left()+dx,b.top()+dy,b.w(),b.h()));
                 }
                 g.setColor(theme.drag);g.fill(r);
@@ -542,6 +606,14 @@ final class Board extends JComponent {
             }
             drawPreview(g);
             g.setTransform(initial);if(ops.map)mini(g);
+            if(ready&&connectorBox!=null&&anchor==null&&placing==null&&folded==null){
+                Point point=connectorPoint(connectorBox);
+                g.setColor(theme.accent);
+                g.fillOval(point.x-7,point.y-7,14,14);
+                g.setColor(theme.surface);
+                g.drawLine(point.x-3,point.y,point.x+3,point.y);
+                g.drawLine(point.x,point.y-3,point.x,point.y+3);
+            }
             if(scene.boxes().isEmpty() && placing==null){
                 g.setColor(theme.muted);g.setFont(Layout.FONT);
                 center(g,"Перетащите фигуру из библиотеки",getWidth()/2.0,getHeight()/2.0);

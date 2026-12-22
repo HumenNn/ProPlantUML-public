@@ -606,7 +606,7 @@ public final class Workbench extends JPanel {
         if(workspace==null){
             var brand=label("  ProPlantUML   ");brand.setForeground(Color.WHITE);brand.setFont(font(19,Font.BOLD));
             h.add(brand);
-            var version=label("v0.8.0     ");version.setForeground(new Color(0x9EB9CC));h.add(version);
+            var version=label("v0.9.0     ");version.setForeground(new Color(0x9EB9CC));h.add(version);
             file.setForeground(new Color(0xBBD1E0));h.add(file);h.add(Box.createHorizontalGlue());
             h.setPreferredSize(new Dimension(1,58));
         }else h.setOpaque(false);
@@ -653,7 +653,7 @@ public final class Workbench extends JPanel {
             bind(c,cmd,KeyEvent.VK_Y,()->history(false));
         }
         bind(code,cmd,KeyEvent.VK_V,code::paste);
-        for(char key:"CDVGU".toCharArray())bind(board,cmd,key,()->board.ops.shortcut(key));
+        for(char key:"ACDVGU".toCharArray())bind(board,cmd,key,()->board.ops.shortcut(key));
         bind(this,0,KeyEvent.VK_F11,()->{
             if(window!=null){
                 var screen=window.getGraphicsConfiguration().getDevice();
@@ -700,11 +700,12 @@ public final class Workbench extends JPanel {
             +"Sequence и Component: простые объявления и связи. См. меню «Создать».\n"
             +"Сохранить · .puml с позициями для ProPlantUML. Другие редакторы строят схему заново.\n"
             +"Экспорт · SVG сохраняет вид схемы. Для чистого текста выберите PlantUML без координат.",
-            "ProPlantUML 0.8.0 · Локальный редактор",JOptionPane.PLAIN_MESSAGE);
+            "ProPlantUML 0.9.0 · Локальный редактор",JOptionPane.PLAIN_MESSAGE);
     }
     void commandsDialog(){
         var menu=new CommandSearch();
         menu.command("Уместить",board::fit);
+        menu.command("Выделить все фигуры",()->board.ops.shortcut('A'));
         menu.command("Фигуры",this::togglePalette);
         menu.command("Стиль и уровни",()->panel(inspector));
         menu.command("Код",this::toggleSource);

@@ -249,6 +249,7 @@ public final class WindowChecks {
         InteractionChecks.run();ReviewChecks.run();workspaceChecks();
         SwingUtilities.invokeAndWait(WindowChecks::verifyTabControls);
         SwingUtilities.invokeAndWait(WindowChecks::verifyGuides);
+        verifyGrid();
         ExportChecks.run();
         PaletteChecks.run();
         StyleChecks.run();
@@ -456,6 +457,32 @@ public final class WindowChecks {
             });
             System.out.println("OK: Swing themes, favorites, tab settings, canvas drag, return to model, undo, redo and recovery");
         }finally{SwingUtilities.invokeAndWait(()->w.shutdown());}
+    }
+
+    private static void verifyGrid()throws Exception{
+        SwingUtilities.invokeAndWait(()->{
+            w=new Workbench(null);
+            w.setSize(1380,840);
+            visit(w);
+            w.page(Workbench.COMPONENT);
+        });
+        try{
+            await(()->board.ready);
+            SwingUtilities.invokeAndWait(()->{
+                board.ops.shortcut('A');
+                if(board.ops.selected().size()!=3)throw new AssertionError("Select all components");
+                board.ops.tile();
+            });
+            await(()->board.ready&&editor.content().contains("@proplantuml v1 pos"));
+            SwingUtilities.invokeAndWait(()->{
+                var boxes=board.ops.selected();
+                if(boxes.size()!=3||boxes.get(0).y()!=boxes.get(1).y()||
+                        boxes.get(0).x()!=boxes.get(2).x()||board.scene.overlap())
+                    throw new AssertionError("Grid spacing and selection");
+                undo.doClick(0);
+            });
+            await(()->board.ready&&editor.content().equals(Workbench.COMPONENT));
+        }finally{SwingUtilities.invokeAndWait(w::shutdown);}
     }
 
     private static void verifyTabControls(){

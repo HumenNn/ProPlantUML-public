@@ -11,6 +11,12 @@ final class Language {
     private static final Map<String,String> words=new HashMap<>();
     static {
         for(String line:"""
+            Выделить фигуры этого типа¦Select shapes of this type
+            Выделить все фигуры¦Select all shapes
+            Выделено фигур¦Selected shapes
+            Выберите несколько фигур¦Select multiple shapes
+            Разложить по сетке¦Arrange in grid
+            Потяните маркер к другой фигуре для создания связи¦Drag the handle to another shape to connect
             Поиск команд и объектов…¦Search commands and objects…
             Вкладка¦Tab
             Сменить тему¦Switch theme

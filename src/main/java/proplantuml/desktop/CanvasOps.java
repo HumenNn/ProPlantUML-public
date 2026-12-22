@@ -41,6 +41,34 @@ final class CanvasOps {
         for(Box b:selected())pins.put(b.node(),new Pin((int)Math.round(b.x()+dx),(int)Math.round(b.y()+dy)));
         if(!pins.isEmpty())commit(new Changes(model()).positions(pins));
     }
+    void selectShapes(Box reference){
+        ids.clear();
+        for(Box box:board.scene.boxes()){
+            if(box.node().kind()!=Kind.COMPONENT)continue;
+            if(reference==null||box.stencil()==reference.stencil())ids.add(box.node().a());
+        }
+        board.actions.note(Language.tr("Выделено фигур")+" · "+ids.size());
+        board.selectionChanged.run();
+        board.repaint();
+    }
+
+    void tile(){
+        var boxes=selected();
+        if(boxes.size()<2)throw new IllegalArgumentException(Language.tr("Выберите несколько фигур"));
+        int columns=(int)Math.ceil(Math.sqrt(boxes.size()));
+        double left=boxes.stream().mapToDouble(Box::left).min().orElseThrow();
+        double top=boxes.stream().mapToDouble(Box::top).min().orElseThrow();
+        double width=boxes.stream().mapToDouble(Box::w).max().orElseThrow();
+        double height=boxes.stream().mapToDouble(Box::h).max().orElseThrow();
+        var pins=new LinkedHashMap<Node,Pin>();
+        for(int i=0;i<boxes.size();i++){
+            int x=(int)Math.round(left+width/2+(i%columns)*(width+40));
+            int y=(int)Math.round(top+height/2+(i/columns)*(height+40));
+            pins.put(boxes.get(i).node(),new Pin(x,y));
+        }
+        commit(new Changes(model()).positions(pins));
+    }
+
     void arrange(int mode){
         var boxes=new ArrayList<>(selected());
         boolean horizontal=mode%2==0;
@@ -112,7 +140,7 @@ final class CanvasOps {
         commit(new Changes(model()).insert(new Changes.Slot(row,"",false,""),text.toString()));
     }
     void shortcut(char cmd){guard(()->{switch(cmd){
-        case 'C'->copy();case 'V'->paste();case 'D'->{copy();paste();}
+        case 'A'->selectShapes(null);case 'C'->copy();case 'V'->paste();case 'D'->{copy();paste();}
         case 'G'->group(true);case 'U'->group(false);
     }});}
     void connect(Node from,Node to){
@@ -157,6 +185,9 @@ final class CanvasOps {
             });
         }
         if(n!=null&&n.kind()==Kind.COMPONENT){
+            item(menu,"Выделить фигуры этого типа",()->{
+                for(Box box:board.scene.boxes())if(box.node()==n){selectShapes(box);break;}
+            });
             item(menu,"Копировать",this::copy);item(menu,"Дублировать",()->{copy();paste();});
             boolean lock=geo(n).number("lock")==1;
             item(menu,lock?"Разблокировать":"Закрепить положение",()->change(g->g.with("lock",lock?"":"1")));
@@ -173,6 +204,7 @@ final class CanvasOps {
             if(ids.size()>1){
                 if(geo(n).number("group")>0)item(menu,"Свернуть до первой фигуры",board::fold);
                 item(menu,"Сгруппировать",()->group(true));item(menu,"Разгруппировать",()->group(false));
+                item(menu,"Разложить по сетке",this::tile);
                 var align=new JMenu(Language.tr("Выровнять и распределить"));menu.add(align);
                 int i=0;
                 for(String label:List.of("По левому краю","По верхнему краю","Центры по вертикали","Центры по горизонтали","Равные интервалы по X","Равные интервалы по Y")){
@@ -182,6 +214,7 @@ final class CanvasOps {
         }
         if(!clip.isEmpty())item(menu,"Вставить",this::paste);
         if(n==null){
+            item(menu,"Выделить все фигуры",()->selectShapes(null));
             item(menu,grid?"Отключить привязку":"Привязать к сетке",()->{grid=!grid;board.repaint();});
             item(menu,map?"Скрыть мини-карту":"Мини-карта",()->{map=!map;board.repaint();});
             item(menu,"Обойти фигуры и уменьшить пересечения",()->{
