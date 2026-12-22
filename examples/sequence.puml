@@ -1,0 +1,10 @@
+@startuml
+actor "Оператор" as User
+participant "Шина" as Bus
+participant "Сервис уведомлений" as Notify
+
+User -> Bus : Проверить статус
+Bus -> Notify : GET /messages/42
+Notify --> Bus : DELIVERED
+Bus --> User : Доставлено
+@enduml

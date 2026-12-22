@@ -1,0 +1,10 @@
+ProPlantUML 0.7.0
+Copyright 2026 ProPlantUML contributors
+Project source licensed under Apache-2.0.
+
+This independent application reads a subset of PlantUML text.
+It contains no PlantUML or Graphviz binary.
+The standalone macOS build includes an OpenJDK runtime.
+Runtime license notices are in Contents/runtime/Contents/Home/legal.
+Portions of the macOS runtime use the FreeType project (https://freetype.org/).
+Runtime libraries remain subject to their own terms.

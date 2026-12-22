@@ -1,0 +1,12 @@
+@startuml
+' Проверка статуса уведомления. Данные вымышлены.
+[Портал] as Portal
+[Интеграционная шина] as Bus
+[Сервис уведомлений] as Notify
+
+Portal  -->  Bus : GET /messages/42
+Bus --> Notify : Статус сообщения
+Notify ..> Bus : DELIVERED
+Bus ..> Portal : 200 OK
+' @proplantuml v1 pos Bus 320 144
+@enduml

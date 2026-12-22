@@ -1,0 +1,5 @@
+@startuml
+[Портал] as Portal
+' @proplantuml v1 pos Portal 20 24
+' @proplantuml v1 pos Portal 80 36
+@enduml

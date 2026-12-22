@@ -1,0 +1,9 @@
+@startuml
+start
+/' @proplantuml v1 xy -24 96 '/ if (Запрос принят?) then (да)
+  :Записать статус;
+else (нет)
+  :Записать статус;
+endif
+stop
+@enduml

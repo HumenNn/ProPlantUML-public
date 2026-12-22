@@ -1,0 +1,8 @@
+@startuml
+participant "Шина" as Bus
+participant "Очередь" as Q
+group Обработка
+Bus -> Q : Отправить
+Bus -> Bus : Повторить
+end
+@enduml

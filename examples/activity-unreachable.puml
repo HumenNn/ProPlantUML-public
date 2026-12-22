@@ -1,0 +1,11 @@
+@startuml
+start
+if (Ответ получен?) then (да)
+  :Вернуть 200;
+  stop
+else (нет)
+  :Вернуть 504;
+  stop
+endif
+:Недостижимое действие;
+@enduml

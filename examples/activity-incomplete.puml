@@ -1,0 +1,6 @@
+@startuml
+start
+if (Ответ получен?) then (да)
+  :Вернуть 200;
+stop
+@enduml

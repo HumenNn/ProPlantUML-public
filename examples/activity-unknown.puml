@@ -1,0 +1,5 @@
+@startuml
+start
+/' @proplantuml v9 xy 32 48 '/ :Принять запрос;
+stop
+@enduml

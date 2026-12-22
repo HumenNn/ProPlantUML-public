@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="616.0" height="491.0" viewBox="22.0 -8.0 616 491" font-family="Arial, sans-serif" text-anchor="middle">
+<path d="M 22.0 -8.0L 638.0 -8.0L 638.0 483.0L 22.0 483.0L 22.0 -8.0Z" fill="#ffffff"/>
+<path d="M 242.0 100.0L 242.0 100.0L 418.0 100.0" fill="none" stroke="#51677f" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 251.857 95.117L 242.0 100.0L 251.857 104.883L 261.8 100.0Z" fill="#51677f"/>
+<path d="M 251.857 95.117L 242.0 100.0L 251.857 104.883L 261.8 100.0Z" fill="none" stroke="#51677f" stroke-width="1.55"/>
+<path d="M 150.0 176.0L 150.0 176.0L 150.0 299.0" fill="none" stroke="#51677f" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="6.0 5.0 "/>
+<path d="M 145.117 289.143L 150.0 299.0L 154.883 289.143" fill="none" stroke="#51677f" stroke-width="1.55"/>
+<path d="M 418.0 375.0L 418.0 375.0L 242.0 375.0" fill="none" stroke="#51677f" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="6.0 5.0 "/>
+<path d="M 255.441 368.341L 242.0 375.0L 255.441 381.659Z" fill="#ffffff"/>
+<path d="M 255.441 368.341L 242.0 375.0L 255.441 381.659Z" fill="none" stroke="#51677f" stroke-width="1.55"/>
+<path d="M 58.0 24.0L 242.0 24.0L 242.0 176.0L 58.0 176.0L 58.0 24.0Z" fill="#ffffff"/>
+<path d="M 58.0 24.0L 242.0 24.0L 242.0 176.0L 58.0 176.0L 58.0 24.0Z" fill="none" stroke="#192d42" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 58.0 74.667L 242.0 74.667" fill="none" stroke="#192d42" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 58.0 125.333L 242.0 125.333" fill="none" stroke="#192d42" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="150.0" y="54.246419270833336" fill="#192d42" font-size="13" font-weight="bold" xml:space="preserve">Заказ</text>
+<text x="150.0" y="104.9130859375" fill="#192d42" font-size="13" font-weight="normal" xml:space="preserve">- id : UUID</text>
+<text x="150.0" y="155.57975260416669" fill="#192d42" font-size="13" font-weight="normal" xml:space="preserve">+ оплатить()</text>
+<path d="M 418.0 24.0L 602.0 24.0L 602.0 176.0L 418.0 176.0L 418.0 24.0Z" fill="#ffffff"/>
+<path d="M 418.0 24.0L 602.0 24.0L 602.0 176.0L 418.0 176.0L 418.0 24.0Z" fill="none" stroke="#192d42" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 418.0 74.667L 602.0 74.667" fill="none" stroke="#192d42" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 418.0 125.333L 602.0 125.333" fill="none" stroke="#192d42" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="510.0" y="54.246419270833336" fill="#192d42" font-size="13" font-weight="bold" xml:space="preserve">Позиция</text>
+<text x="510.0" y="104.9130859375" fill="#192d42" font-size="13" font-weight="normal" xml:space="preserve">- количество : int</text>
+<text x="510.0" y="155.57975260416669" fill="#192d42" font-size="13" font-weight="normal" xml:space="preserve">+ сумма()</text>
+<path d="M 58.0 299.0L 242.0 299.0L 242.0 451.0L 58.0 451.0L 58.0 299.0Z" fill="#ffffff"/>
+<path d="M 58.0 299.0L 242.0 299.0L 242.0 451.0L 58.0 451.0L 58.0 299.0Z" fill="none" stroke="#192d42" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 58.0 349.667L 242.0 349.667" fill="none" stroke="#192d42" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 58.0 400.333L 242.0 400.333" fill="none" stroke="#192d42" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="150.0" y="314.939296875" fill="#192d42" font-size="10" font-weight="normal" xml:space="preserve">«interface»</text>
+<text x="150.0" y="338.3664192708333" fill="#192d42" font-size="13" font-weight="bold" xml:space="preserve">Оплата</text>
+<text x="150.0" y="379.9130859375" fill="#192d42" font-size="13" font-weight="normal" xml:space="preserve"></text>
+<text x="150.0" y="430.5797526041667" fill="#192d42" font-size="13" font-weight="normal" xml:space="preserve">+ провести()</text>
+<path d="M 418.0 299.0L 602.0 299.0L 602.0 451.0L 418.0 451.0L 418.0 299.0Z" fill="#ffffff"/>
+<path d="M 418.0 299.0L 602.0 299.0L 602.0 451.0L 418.0 451.0L 418.0 299.0Z" fill="none" stroke="#192d42" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 418.0 349.667L 602.0 349.667" fill="none" stroke="#192d42" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M 418.0 400.333L 602.0 400.333" fill="none" stroke="#192d42" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="510.0" y="329.2464192708333" fill="#192d42" font-size="13" font-weight="bold" xml:space="preserve">Карта</text>
+<text x="510.0" y="379.9130859375" fill="#192d42" font-size="13" font-weight="normal" xml:space="preserve">- номер : String</text>
+<text x="510.0" y="430.5797526041667" fill="#192d42" font-size="13" font-weight="normal" xml:space="preserve">+ провести()</text>
+</svg>

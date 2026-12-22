@@ -1,0 +1,4 @@
+@startuml
+!includeurl https://example.invalid/blocked.puml
+[Данные] as A
+@enduml

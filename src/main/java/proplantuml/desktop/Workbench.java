@@ -1,0 +1,911 @@
+package proplantuml.desktop;
+
+import proplantuml.activity.*;
+import proplantuml.activity.Model.*;
+import proplantuml.layout.*;
+import proplantuml.session.History;
+import proplantuml.storage.FilesLocal;
+import proplantuml.storage.Catalog;
+import proplantuml.storage.FilesLocal.Document;
+import proplantuml.core.Source;
+import java.awt.*;
+import java.awt.event.*;
+import java.io.*;
+import java.nio.file.*;
+import java.util.concurrent.*;
+import java.util.function.*;
+import javax.swing.*;
+import javax.swing.border.*;
+import javax.swing.plaf.basic.BasicSplitPaneDivider;
+import javax.swing.plaf.basic.BasicSplitPaneUI;
+
+import static proplantuml.desktop.Painter.*;
+
+public final class Workbench extends JPanel {
+    public static final String DEMO="""
+            @startuml
+            start
+            :Принять запрос;
+            :Проверить идентификатор;
+            if (Запрос корректен?) then (да)
+              :Получить статус;
+              :Вернуть 200;
+            else (нет)
+              :Вернуть 400;
+            endif
+            stop
+            @enduml
+            """;
+    static final String BPMN="""
+            @startuml
+            allowmixing
+            rectangle "Старт" as Begin <<start_none>>
+            rectangle "Проверить заявку" as Check <<user_task>>
+            rectangle "Одобрено?" as Gateway <<exclusive>>
+            rectangle "Отправить ответ" as Reply <<send_task>>
+            rectangle "Вернуть на доработку" as ReturnTask <<service_task>>
+            rectangle "Завершение" as End <<end_none>>
+            ' @proplantuml v1 pos Begin 50 120
+            ' @proplantuml v1 pos Check 235 120
+            ' @proplantuml v1 pos Gateway 445 120
+            ' @proplantuml v1 pos Reply 690 120
+            ' @proplantuml v1 pos ReturnTask 235 340
+            ' @proplantuml v1 pos End 880 120
+            Begin --> Check
+            Check --> Gateway
+            Gateway --> Reply : Да
+            Gateway --> ReturnTask : Нет
+            ReturnTask --> Check
+            Reply --> End
+            @enduml
+            """;
+    static final String K8S="""
+            @startuml
+            allowmixing
+            rectangle "Ingress" as Entry <<ingress>>
+            rectangle "Service" as Service <<service>>
+            rectangle "Pod A" as A <<pod>>
+            rectangle "Pod B" as B <<pod>>
+            rectangle "Deployment" as Deploy <<deployment>>
+            ' @proplantuml v1 pos Entry 100 200
+            ' @proplantuml v1 pos Service 340 200
+            ' @proplantuml v1 pos A 600 90
+            ' @proplantuml v1 pos B 600 310
+            ' @proplantuml v1 pos Deploy 870 200
+            Entry --> Service : HTTPS
+            Service --> A
+            Service --> B
+            Deploy ..> A
+            Deploy ..> B
+            @enduml
+            """;
+    static final String CLASSES="""
+            @startuml
+            allowmixing
+            class "Заказ\\n- id : UUID\\n+ оплатить()" as Order
+            class "Позиция\\n- количество : int\\n+ сумма()" as Item
+            interface "Оплата\\n\\n+ провести()" as Payment
+            class "Карта\\n- номер : String\\n+ провести()" as Card
+            Order *-- Item
+            Order ..> Payment
+            Card ..|> Payment
+            ' @proplantuml v1 pos Order 150 100
+            ' @proplantuml v1 pos Item 510 100
+            ' @proplantuml v1 pos Payment 150 375
+            ' @proplantuml v1 pos Card 510 375
+            @enduml
+            """;
+    private static final String INTEGRATION="""
+            @startuml
+            |Шина|
+            start
+            :Принять запрос;
+            while (Нужен повтор?) is (да)
+              :Повторить запрос;
+            endwhile (нет)
+            fork
+              :Записать результат;
+            fork again
+              :Подготовить уведомление;
+            end fork
+            |Сервис уведомлений|
+            :Принять событие;
+            stop
+            @enduml
+            """;
+    static final String SEQUENCE="""
+            @startuml
+            actor "Оператор" as User
+            participant "Шина" as Bus
+            participant "Сервис" as Service
+            User -> Bus : Проверить статус
+            Bus -> Service : GET /messages/42
+            alt Успех
+              Service --> Bus : 200 DELIVERED
+              Bus --> User : Доставлено
+            else Ошибка или таймаут
+              Service --> Bus : 503 Unavailable
+              Bus --> User : Повторите позже
+            end
+            @enduml
+            """;
+    static final String COMPONENT="""
+            @startuml
+            [Портал] as Portal
+            [Шина] as Bus
+            [Уведомления] as Notify
+            Portal --> Bus : Запрос
+            Bus --> Notify : Статус
+            @enduml
+            """;
+    static final String BLANK="@startuml\nallowmixing\n@enduml\n";
+    private Theme theme=Theme.initial();
+    private final JFrame window;
+    private final JButton themeSwitch=button("Тёмная тема",this::toggleTheme);
+    private final JPanel top=new JPanel();
+    private final JPanel historyBar=new JPanel();
+    private final JPanel leftBar=strip(theme.surface,38),guideBar=strip(theme.surface,34),
+            bar=strip(theme.surface,44),footer=strip(theme.surface,35);
+    private final History history=new History();
+    private final CodePane code=new CodePane(this::typed);
+    private final JLabel status=label(""),position=label(""),zoom=label("100%"),file=label(""),mode=label("Activity");
+    private final Tools tools=new Tools(code,this::commit,status,zoom);
+    private final Board board=tools.board;
+    private final Palette palette=new Palette(board,this::togglePalette);
+    private final JPanel side=new JPanel();
+    private final Inspector inspector=new Inspector(tools,()->panel(null));
+    private final JButton styleButton=button("Стиль",()->panel(inspector.isVisible()?null:inspector));
+    private final JButton shapes=button("Фигуры",this::togglePalette);
+    private final JButton sourceToggle=button("Код",this::toggleSource);
+    private final JPanel left=new JPanel(new BorderLayout());
+    private final JSplitPane split=new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
+    private final JButton undo=toolbarButton("↶",()->history(true)),redo=toolbarButton("↷",()->history(false));
+    private final JButton add=button("+ Действие",()->tools.add(Kind.ACTION,null)),
+        decision=button("+ Условие",()->tools.add(Kind.IF,null));
+    private final JToggleButton order=new JToggleButton("Порядок");
+    private final javax.swing.Timer debounce=new javax.swing.Timer(150,e->parse());
+    private final ScheduledThreadPoolExecutor worker=new ScheduledThreadPoolExecutor(1,Thread.ofPlatform().daemon().factory());
+    private final ExecutorService io=Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().factory());
+    private Future<?> parsing,reviewJob;
+    private Problem problem;
+    private final ReviewPane review=new ReviewPane(this::review,this::jump);
+    Workspace workspace;
+    private final javax.swing.Timer backup=new javax.swing.Timer(60000,e->snapshot(false));
+    private proplantuml.storage.Recovery recovery;
+    private void forgetRecovery(){if(recovery!=null){recovery.clear();recovery=null;}}
+    private Path copies;
+    private long copied=-1;
+    private int remaining;
+    private String bindings="CDVGU";
+    private final int modifier=GraphicsEnvironment.isHeadless()?InputEvent.CTRL_DOWN_MASK:Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
+    boolean disposablePage(){return !dirty()&&path==null&&(text.equals(DEMO)||text.equals(BLANK));}
+    Board canvas(){return board;}
+    String name(){return file.getText();}
+    void activate(){title();applyTheme();}
+    void language(){
+        themeSwitch.setText(Language.tr(theme.dark?"Светлая тема":"Тёмная тема"));
+        if(board.ready)commands(board.scene.model());
+        review.language();palette.language();inspector.language();
+    }
+    void page(String source){
+        load(null,new Document(source,"\n",false,null));
+        if(!source.equals(DEMO)&&!source.equals(BLANK)){saved=null;title();}
+    }
+    void map(){board.ops.map=!board.ops.map;board.repaint();}
+    void grid(){board.ops.grid=!board.ops.grid;tools.note(board.ops.grid?"Привязка включена · 24":"Привязка выключена");}
+    void gestures(){
+        JOptionPane.showMessageDialog(this,"Свободные фигуры и компоненты\n"
+            +"Shift + рамка выделяет несколько фигур. Ctrl / ⌘ + щелчок меняет выбор.\n"
+            +"Тяните правый нижний угол выделенной фигуры для изменения размера.\n"
+            +"Alt / Option + перетаскивание между фигурами создаёт стрелку.\n"
+            +"Alt / Option + перетаскивание линии добавляет или двигает точку. Alt + щелчок удаляет её.\n"
+            +"Правый щелчок по фигуре, линии или фону открывает команды.\n"
+            +"F11 переключает полный экран. Настройки сочетаний — в меню «Холст».\n"
+            +"Проверка внизу окна показывает замечания. Выберите строку для перехода.");
+    }
+    void importItems(Workbench source){
+        if(!source.board.ready||!board.ready)return;
+        try{board.ops.take(source.board.ops);}catch(IllegalArgumentException e){tools.note(e.getMessage());}
+    }
+    String pageLabel(){
+        return path==null?"Страница "+(workspace.pageIndex(this)+1):path.getFileName().toString();
+    }
+    void catalogFile(boolean save){
+        if(busy)return;
+        var target=choose(save,".ppcatalog");
+        if(target==null)return;
+        if(!save){
+            fileJob(()->Catalog.decode(FilesLocal.open(target).text()),list->{
+                workspace.catalogEntries=list;workspace.catalog("");
+            });return;
+        }
+        var entries=new java.util.ArrayList<>(workspace.catalogEntries);
+        try{
+            for(var page:workspace.pages())if(page.board.ready){
+                entries.addAll(Catalog.index(page.board.scene.model(),page.pageLabel()));
+            }
+        }catch(IllegalArgumentException ex){tools.note(ex.getMessage());return;}
+        fileJob(()->{FilesLocal.save(target,Catalog.encode(entries),null);return true;},ok->{
+            workspace.catalogEntries=java.util.List.copyOf(entries);tools.note("Справочник сохранён");
+        });
+    }
+    void locate(Catalog.Entry entry){
+        if(busy)return;
+        Path input=choose(false,".puml");if(input==null)return;
+        fileJob(()->{
+            var doc=FilesLocal.open(input);
+            var model=Parser.parse(new Source(0,doc.text()));
+            if(model.all().stream().noneMatch(n->n.endpoint()&&n.a().equals(entry.id())))
+                throw new IOException("В выбранной диаграмме нет такого алиаса");
+            return doc;
+        },doc->{
+            if(!workspace.canAddPage()){tools.note("Закройте одну из шести вкладок");return;}
+            workspace.addPage(BLANK);
+            var other=workspace.current();
+            other.focusAlias=entry.id();other.load(input,doc);
+        });
+    }
+    private String focusAlias;
+    void insertService(Catalog.Entry e){
+        if(!board.ready)return;
+        var m=board.scene.model();
+        if(m.all().stream().anyMatch(n->n.endpoint()&&n.a().equals(e.id()))){tools.note("Такой алиас уже есть на странице");return;}
+        try{
+            boolean seq=m.profile()==Profile.SEQUENCE;
+            String name=Changes.field(e.label(),"\\\"");
+            int row=seq?m.roots().stream().filter(Node::endpoint).toList().getLast().line()+1:
+                m.graph().stream().filter(Node::relation).mapToInt(Node::line).findFirst().orElse(m.endRow());
+            String decl=seq?"participant \""+name+"\" as "+e.id():
+                (m.profile()==Profile.ACTIVITY?Parser.DRAW:"")+Stencil.COMPONENT.declaration(name,e.id());
+            commit(new Changes(m).insert(new Changes.Slot(row,"",false,""),decl));
+        }catch(IllegalArgumentException ex){tools.note(ex.getMessage());}
+    }
+    void toolsLinks(){tools.links=alias->workspace.catalog(alias);}
+    void template(){
+        if(busy)return;
+        var selected=choose(false,".puml");
+        if(selected!=null)fileJob(()->FilesLocal.open(selected),doc->workspace.addPage(doc.text()));
+    }
+    void project(boolean save){
+        if(busy)return;
+        Path selected=choose(save,".pproject");
+        if(selected==null)return;
+        if(save){
+            var pages=workspace.pages().stream().map(w->w.text).toList();
+            fileJob(()->{FilesLocal.save(selected,proplantuml.storage.Pages.encode(pages),null);return true;},
+                ok->tools.note("Снимок проекта сохранён. Отдельные файлы не изменены."));
+        }else fileJob(()->proplantuml.storage.Pages.decode(FilesLocal.open(selected).text()),workspace::openPages);
+    }
+    void versions(){
+        if(busy||committing)return;
+        if(backup.isRunning()){
+            if(JOptionPane.showConfirmDialog(this,"Остановить автосохранение копий для этой страницы?","Версии",2)==0){
+                forgetRecovery();backup.stop();copies=null;tools.note("Автосохранение выключено");
+            }
+            return;
+        }
+        if(JOptionPane.showConfirmDialog(this,"Копии содержат полный открытый текст. Только для текущей страницы.\n"
+            +"Выберите имя в защищённой локальной папке. Раз в минуту при изменениях\n"
+            +"появится отдельный файл с датой. До 30 копий за сеанс, без автоудаления.\n"
+            +"Приложение сохранит путь и контрольную сумму в профиле для восстановления после сбоя.","Включить локальные версии?",2)!=0)return;
+        var selected=choose(true,".puml");
+        if(selected==null)return;
+        forgetRecovery();recovery=proplantuml.storage.Recovery.local();
+        copies=selected;copied=-1;remaining=30;backup.start();snapshot(true);
+    }
+    void snapshot(boolean manual){
+        if(busy||committing)return;
+        if(copies==null){if(manual)versions();return;}
+        if(!manual&&copied==revision)return;
+        long base=revision;String source=text;Document doc=format;Path prefix=copies;
+        var marker=recovery;
+        Path target=prefix.resolveSibling(prefix.getFileName()+"."+java.time.LocalDateTime.now().format(
+            java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"))+".puml");
+        busy=true;
+        io.submit(()->{
+            try{
+                byte[] content=doc.encode(source);
+                FilesLocal.save(target,content,null);
+                boolean marked=marker.mark(target,content);
+                SwingUtilities.invokeLater(()->{
+                    busy=false;
+                    if(copies!=prefix)return;
+                    copied=base;
+                    if(--remaining==0){backup.stop();copies=null;tools.note("30 версий сохранено. Автосохранение остановлено.");}
+                    else if(!marked)tools.note("Версия сохранена. Автовосстановление недоступно, откройте копию вручную.");
+                    else tools.note("Локальная версия сохранена · осталось "+remaining);
+                });
+            }catch(Exception ex){SwingUtilities.invokeLater(()->{
+                busy=false;backup.stop();copies=null;tools.note("Запись версии не удалась. Автосохранение остановлено.");
+            });}
+        });
+    }
+    private void remap(String value){
+        for(char key:bindings.toCharArray())board.getInputMap().remove(KeyStroke.getKeyStroke(key,modifier));
+        bindings=value;
+        for(int i=0;i<5;i++){
+            char command="CDVGU".charAt(i);
+            bind(board,modifier,bindings.charAt(i),()->board.ops.shortcut(command));
+        }
+    }
+    static boolean validKeys(String value){
+        return value.matches("[A-Z]{5}")&&value.chars().distinct().count()==5&&value.chars().noneMatch(k->"ZYNSOF".indexOf(k)>=0);
+    }
+    void keys(){
+        String value=JOptionPane.showInputDialog(this,"Введите пять разных латинских букв для Ctrl / ⌘.\n"
+            +"Копировать, дублировать, вставить, группировать, разгруппировать.\nЗаняты Z Y N S O F",bindings);
+        if(value==null)return;
+        value=value.toUpperCase(java.util.Locale.ROOT);
+        if(validKeys(value))remap(value);else tools.note("Сочетания не изменены. Проверьте буквы.");
+    }
+    void settings(boolean save){
+        if(busy)return;
+        Path selected=choose(save,".ppsettings");if(selected==null)return;
+        if(save){
+            String prefs="ProPlantUML-settings-1\n"+bindings+"\n"+board.ops.grid+"\n"+board.ops.map+"\n"+
+                String.join(",",review.enabled.stream().map(Enum::name).toList())+"\n"+
+                String.join(",",palette.settings.favorites().stream().map(Stencil::key).toList())+"\n"+
+                String.join(",",java.util.Arrays.stream(PaletteSettings.Tab.values()).filter(t->!palette.settings.visible(t)).map(Enum::name).toList())+"\n"+
+                String.join(",",Inspector.PASTEL).substring(2)+"\n"+String.join(",",Inspector.INK).substring(2);
+            fileJob(()->{FilesLocal.save(selected,prefs.getBytes(java.nio.charset.StandardCharsets.UTF_8),null);return true;},x->tools.note("Настройки сохранены"));
+        }else fileJob(()->ProfileSettings.parse(FilesLocal.open(selected).text()),p->{
+            workspace.colors(p.fill(),p.ink());remap(p.keys());board.ops.grid=p.grid();board.ops.map=p.map();
+            review.enabled.clear();review.enabled.addAll(p.rules());review();
+            palette.settings.replace(p.favorites());palette.hideTabs(p.hidden());board.repaint();
+            tools.note("Настройки применены. Избранное и вкладки сохранены в профиле.");
+        });
+    }
+    void jump(int row){
+        if(!left.isVisible())toggleSource();
+        code.requestFocusInWindow();code.showRow(row);
+        if(tools.ready)board.reveal(row);
+    }
+    private void review(){
+        if(worker.isShutdown())return;
+        if(reviewJob!=null)reviewJob.cancel(false);
+        review.showReport(null);
+        var scene=tools.ready?board.scene:null;
+        var failure=problem;
+        if(scene==null&&failure==null)return;
+        long base=revision;var type=review.choice();String source=text;
+        reviewJob=worker.submit(()->{
+            var report=scene==null?Review.invalid(source,failure,type):Review.check(scene,type);
+            SwingUtilities.invokeLater(()->{if(base==revision&&type==review.choice())review.showReport(report);});
+        });
+    }
+    private String text="",saved="";
+    private Path path;
+    private Document format;
+    private long revision;
+    private int errorLine=-1;
+    private boolean busy,committing;
+    private String search="";
+
+    public Workbench(JFrame frame) {
+        this(frame,null);
+    }
+
+    Workbench(JFrame frame,Workspace workspace) {
+        super(new BorderLayout());
+        window=frame;this.workspace=workspace;
+        debounce.setRepeats(false);worker.setRemoveOnCancelPolicy(true);
+        setBackground(theme.paper);
+        configureHeader();
+        if(workspace==null)add(top,BorderLayout.NORTH);
+
+
+        guideBar.add(label("  PlantUML"));
+        var syntax=button("Синтаксис",()->showGuide(SyntaxGuide.QUICK));
+        syntax.setFocusable(true);
+        guideBar.add(syntax);
+        var guides=button("Гайды ▾",()->{});
+        guides.setFocusable(true);
+        guides.addActionListener(e->showGuideMenu(guides));
+        guideBar.add(guides);
+        guideBar.add(Box.createHorizontalGlue());
+        leftBar.add(Box.createHorizontalGlue());
+        Dimension toggleSize=new Dimension(themeSwitch.getFontMetrics(themeSwitch.getFont()).stringWidth("Светлая тема")+25,34);
+        themeSwitch.setPreferredSize(toggleSize);themeSwitch.setMaximumSize(toggleSize);
+        leftBar.add(themeSwitch);
+        themeSwitch.setToolTipText("Переключить тему · Ctrl/Cmd + Shift + L");
+        leftBar.add(button("Поиск",this::find));
+        var sourceHeader=new JPanel(new BorderLayout());
+        sourceHeader.add(guideBar,BorderLayout.NORTH);sourceHeader.add(leftBar,BorderLayout.SOUTH);
+        left.add(sourceHeader,BorderLayout.NORTH);left.add(code.scroll());
+        left.setMinimumSize(new Dimension(275,200));
+        var right=new JPanel(new BorderLayout());
+
+        order.setFocusable(false);order.setFont(font(12,Font.PLAIN));
+        order.addActionListener(e->{updateOrder();board.reorder=order.isSelected();
+            tools.note(board.reorder?"Отпустите шаг на стрелке для изменения порядка":"Перетаскивание меняет позицию");});
+        order.setToolTipText("Перенос между ветками. Также работает Shift + перетаскивание");
+        bar.add(shapes);bar.add(styleButton);bar.add(Box.createHorizontalStrut(3));bar.add(sourceToggle);bar.add(Box.createHorizontalStrut(8));bar.add(add);bar.add(decision);bar.add(order);bar.add(Box.createHorizontalGlue());
+        bar.add(button("Сброс",tools::reset));bar.add(button("−",()->board.zoom(1/1.2)));
+        zoom.setMinimumSize(new Dimension(41,24));zoom.setPreferredSize(new Dimension(41,24));
+        zoom.setMaximumSize(new Dimension(41,24));zoom.setHorizontalAlignment(SwingConstants.CENTER);
+        bar.add(zoom);bar.add(button("+",()->board.zoom(1.2)));bar.add(button("Уместить",board::fit));
+        right.add(bar,BorderLayout.NORTH);right.add(board);
+        right.setMinimumSize(new Dimension(442,200));
+        split.setUI(new BasicSplitPaneUI(){
+            @Override public BasicSplitPaneDivider createDefaultDivider(){
+                return new BasicSplitPaneDivider(this){
+                    @Override public void paint(Graphics g){
+                        g.setColor(theme.border);
+                        g.fillRect(0,0,getWidth(),getHeight());
+                        g.setColor(theme.muted);
+                        for(int offset=-5;offset<=5;offset+=5)
+                            g.fillOval(getWidth()/2-1,getHeight()/2+offset-1,2,2);
+                    }
+                };
+            }
+        });
+        split.setLeftComponent(left);split.setRightComponent(right);
+        split.setResizeWeight(.36);split.setContinuousLayout(true);split.setDividerSize(5);split.setBorder(null);
+        add(split);side.setLayout(new BoxLayout(side,BoxLayout.X_AXIS));
+        inspector.setVisible(false);side.add(palette);side.add(inspector);add(side,BorderLayout.EAST);
+        styleButton.setToolTipText("Оформление и порядок наложения");
+        tools.openStyle=()->panel(inspector);
+        board.selectionChanged=()->{if(inspector.isVisible())inspector.refresh();};
+        shapes.setToolTipText("Показать или скрыть библиотеку фигур");
+        sourceToggle.setToolTipText("Показать или скрыть код PlantUML");
+        board.addPropertyChangeListener("placing",e->palette.repaint());
+        bar.addComponentListener(new ComponentAdapter(){
+            public void componentResized(ComponentEvent e){compactBar();}
+        });
+        SwingUtilities.invokeLater(()->{
+            if(getWidth()<1050 && left.isVisible())toggleSource();
+            else split.setDividerLocation(.36);
+            compactBar();
+        });
+
+        footer.setLayout(new BorderLayout(18,0));
+        mode.setForeground(theme.accent);var checks=new JPanel(new FlowLayout(FlowLayout.LEFT,6,0));checks.setOpaque(false);
+        checks.add(mode);checks.add(review.toggle);footer.add(checks,BorderLayout.WEST);
+        status.setMinimumSize(new Dimension(80,22));status.setMaximumSize(new Dimension(1200,22));
+        footer.add(status);footer.add(position,BorderLayout.EAST);
+        var bottom=new JPanel(new BorderLayout());bottom.add(review);bottom.add(footer,BorderLayout.SOUTH);add(bottom,BorderLayout.SOUTH);
+        status.addPropertyChangeListener("text",e->status.setToolTipText(status.getText()));
+        status.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        status.addMouseListener(new MouseAdapter(){
+            public void mouseClicked(MouseEvent e){if(errorLine>=0){if(!left.isVisible())toggleSource();code.requestFocusInWindow();code.showRow(errorLine);}}
+        });
+        code.addPropertyChangeListener("inputLimit",e->tools.note(
+                "Правка отклонена · лимит 2 млн символов, 20 000 строк, 8192 символа в строке"));
+        code.addCaretListener(e->{
+            int row=code.row();
+            position.setText("Стр. "+(row+1)+"   Стлб. "+(e.getDot()-code.offset(row)+1)+"     UTF-8 ");
+            if(tools.ready && code.hasFocus()){
+                board.selectRow(row);
+            }
+        });
+        applyTheme();
+        shortcuts();
+        load(null,new Document(DEMO,"\n",false,null));
+    }
+    @Override public void doLayout(){
+        super.doLayout();
+        compactBar();
+    }
+    private void compactBar(){
+        add.setVisible(bar.getWidth()>=752);decision.setVisible(bar.getWidth()>=752);
+        order.setVisible(bar.getWidth()>=570 && board.scene!=null && board.scene.model().profile()==Profile.ACTIVITY);
+    }
+    private void togglePalette(){panel(palette.isVisible()?null:palette);}
+    private void panel(JPanel current){
+        palette.cancelDrag();board.cancel();palette.setVisible(current==palette);inspector.setVisible(current==inspector);
+        side.setVisible(current!=null);board.styling=current==inspector;
+        if(board.styling)inspector.refresh();
+        if(current!=null && getWidth()<1050 && left.isVisible())toggleSource();
+        updatePanels();revalidate();repaint();
+    }
+    private void toggleSource(){
+        board.cancel();
+        boolean show=!left.isVisible();
+        if(show && getWidth()<1050)panel(null);
+        left.setVisible(show);split.setDividerSize(show?5:0);
+        split.setDividerLocation(show?.36:0);
+        updatePanels();revalidate();repaint();
+    }
+    private void updatePanels(){
+        for(var b:new JButton[]{shapes,styleButton,sourceToggle}){
+            boolean on=b==shapes?palette.isVisible():b==styleButton?inspector.isVisible():left.isVisible();
+            b.setOpaque(true);b.setBackground(on?theme.label:theme.surface);
+            b.setForeground(on?theme.accent:theme.ink);
+        }
+    }
+    void toggleTheme(){
+        theme=theme==Theme.DARK?Theme.LIGHT:Theme.DARK;
+        applyTheme();
+        theme.remember();
+    }
+    private void applyTheme(){
+        theme.defaults();if(workspace!=null&&workspace.current()==this)workspace.theme(theme);
+        board.applyTheme(theme);
+        setBackground(theme.paper);
+        top.setBackground(theme.header);
+        themeSwitch.setText(Language.tr(theme.dark?"Светлая тема":"Тёмная тема"));
+        for(var row:new JPanel[]{guideBar,leftBar,bar,footer}){
+            row.setBackground(theme.surface);
+            for(Component c:row.getComponents())c.setForeground(theme.ink);
+        }
+        themeSwitch.setForeground(theme.accent);
+        themeSwitch.setBackground(theme.label);
+        themeSwitch.setOpaque(true);
+        themeSwitch.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(theme.accent,1,true),
+                new EmptyBorder(4,7,4,7)));
+        mode.setForeground(theme.accent);
+        status.setForeground(errorLine>=0 || board.scene!=null && board.scene.overlap()?theme.warning:theme.wire);
+        order.setContentAreaFilled(false);order.setOpaque(true);
+        order.setBorder(new EmptyBorder(6,9,6,9));
+        updateOrder();
+        split.setBackground(theme.border);
+        JScrollPane scroll=(JScrollPane)SwingUtilities.getAncestorOfClass(JScrollPane.class,code);
+        scroll.getViewport().setBackground(theme.surface);
+        scroll.getRowHeader().setBackground(theme.surface);
+        for(JScrollBar scrollbar:new JScrollBar[]{scroll.getHorizontalScrollBar(),scroll.getVerticalScrollBar()}){
+            scrollbar.setBackground(theme.surface);
+            scrollbar.setForeground(theme.muted);
+            scrollbar.updateUI();
+        }
+        review.apply(theme);code.apply(theme);palette.apply(theme);inspector.apply(theme);updatePanels();
+        revalidate();repaint();
+    }
+    private void updateOrder(){
+        order.setBackground(order.isSelected()?theme.label:theme.surface);
+        order.setForeground(order.isSelected()?theme.accent:theme.ink);
+    }
+    private static Font font(int size,int weight){return new Font(Font.SANS_SERIF,weight,size);}
+    private JLabel label(String s){
+        JLabel l=new JLabel(s);l.putClientProperty("html.disable",true);
+        l.setForeground(theme.ink);l.setFont(font(12,Font.BOLD));return l;
+    }
+    private static JPanel strip(Color c,int h){
+        JPanel p=new JPanel();p.setLayout(new BoxLayout(p,BoxLayout.X_AXIS));p.setBackground(c);
+        p.setBorder(new EmptyBorder(0,10,0,10));p.setPreferredSize(new Dimension(1,h));return p;
+    }
+    private JButton button(String name,Runnable onClick){
+        var b=new JButton(name);b.setFocusable(false);b.setForeground(theme.ink);
+        b.setFont(font(13,Font.PLAIN));b.setContentAreaFilled(false);b.setBorder(new EmptyBorder(8,9,8,9));
+        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        b.addActionListener(e->onClick.run());
+        b.addMouseListener(new MouseAdapter(){
+            public void mouseEntered(MouseEvent e){b.setForeground(theme.accent);}
+            public void mouseExited(MouseEvent e){b.setForeground(b==themeSwitch || b==styleButton && inspector.isVisible() || b==shapes && palette.isVisible() || b==sourceToggle && left.isVisible()?theme.accent:theme.ink);}
+        });
+        return b;
+    }
+    private static void popup(JComponent anchor,String[] names,IntConsumer action){
+        JPopupMenu menu=new JPopupMenu();
+        for(int i=0;i<names.length;i++){
+            int index=i;
+            var item=new JMenuItem(Language.tr(names[i]));item.addActionListener(e->action.accept(index));menu.add(item);
+        }
+        menu.show(anchor,0,anchor.getHeight());
+    }
+    JPanel commandBar(){return top;}
+    JPanel historyBar(){return historyBar;}
+
+    static JButton toolbarButton(String name,Runnable action){
+        var b=new JButton(name);
+        b.setFont(font(13,Font.PLAIN));
+        b.setContentAreaFilled(false);
+        b.setBorder(new EmptyBorder(7,6,7,6));
+        b.setForeground(Color.WHITE);
+        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        b.addActionListener(e->action.run());
+        b.addMouseListener(new MouseAdapter(){
+            @Override public void mouseEntered(MouseEvent e){b.setForeground(new Color(0x77E0CD));}
+            @Override public void mouseExited(MouseEvent e){b.setForeground(Color.WHITE);}
+        });
+        return b;
+    }
+
+    private void configureHeader(){
+        var h=top;
+        h.setLayout(new BoxLayout(h,BoxLayout.X_AXIS));
+        if(workspace==null){
+            var brand=label("  ProPlantUML   ");brand.setForeground(Color.WHITE);brand.setFont(font(19,Font.BOLD));
+            h.add(brand);
+            var version=label("v0.7.1     ");version.setForeground(new Color(0x9EB9CC));h.add(version);
+            file.setForeground(new Color(0xBBD1E0));h.add(file);h.add(Box.createHorizontalGlue());
+            h.setPreferredSize(new Dimension(1,58));
+        }else h.setOpaque(false);
+        JButton create=toolbarButton("Создать ▾",()->{});
+        create.addActionListener(e->popup(create,new String[]{"Свободная схема · UML","UML · классы","Activity · пустая","Activity · пример","Activity · дорожки","Sequence","Component","BPMN 2.0 · заявка","Kubernetes · сервис"},
+                i->start(new String[]{BLANK,CLASSES,"@startuml\nstart\nstop\n@enduml\n",DEMO,INTEGRATION,SEQUENCE,COMPONENT,BPMN,K8S}[i])));
+        JButton export=toolbarButton("Экспорт ▾",()->{});
+        export.addActionListener(e->{
+            var formats=java.util.Arrays.stream(Export.values()).filter(type->type!=Export.DIRECTIONS ||
+                    board.scene!=null && board.scene.model().profile()==Profile.COMPONENT).toList();
+            popup(export,formats.stream().map(type->type.label).toArray(String[]::new),i->export(formats.get(i)));
+        });
+        undo.setFont(font(20,Font.PLAIN));redo.setFont(font(20,Font.PLAIN));
+        undo.setToolTipText("Отменить");redo.setToolTipText("Повторить");
+        if(workspace==null){
+            h.add(undo);h.add(redo);
+        }else{
+            historyBar.setOpaque(false);
+            historyBar.setLayout(new BoxLayout(historyBar,BoxLayout.X_AXIS));
+            historyBar.add(undo);historyBar.add(redo);
+        }
+        for(var b:new JButton[]{create,toolbarButton("Открыть",this::open),
+                toolbarButton("Сохранить",()->save(false,null)),toolbarButton("Сохранить как…",()->save(true,null)),
+                export,toolbarButton("?",this::help)})h.add(b);
+    }
+
+    private void bind(JComponent target,int mask,int key,Runnable action){
+        KeyStroke stroke=KeyStroke.getKeyStroke(key,mask);
+        String name=stroke.toString();
+        target.getInputMap(target==this?WHEN_IN_FOCUSED_WINDOW:WHEN_FOCUSED).put(stroke,name);
+        target.getActionMap().put(name,new AbstractAction(){public void actionPerformed(ActionEvent e){action.run();}});
+    }
+    private void shortcuts(){
+        int cmd=GraphicsEnvironment.isHeadless()?InputEvent.CTRL_DOWN_MASK:Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
+        bind(this,0,KeyEvent.VK_ESCAPE,board::cancel);
+        bind(this,cmd|InputEvent.SHIFT_DOWN_MASK,KeyEvent.VK_L,this::toggleTheme);
+        bind(this,cmd,KeyEvent.VK_S,()->save(false,null));bind(this,cmd|InputEvent.SHIFT_DOWN_MASK,KeyEvent.VK_S,()->save(true,null));
+        bind(this,cmd,KeyEvent.VK_N,()->start("@startuml\nstart\nstop\n@enduml\n"));
+        bind(this,cmd,KeyEvent.VK_O,this::open);bind(this,cmd,KeyEvent.VK_F,this::find);
+        for(JComponent c:new JComponent[]{code,board}){
+            bind(c,cmd|InputEvent.SHIFT_DOWN_MASK,KeyEvent.VK_L,this::toggleTheme);
+            bind(c,cmd,KeyEvent.VK_Z,()->history(true));bind(c,cmd|InputEvent.SHIFT_DOWN_MASK,KeyEvent.VK_Z,()->history(false));
+            bind(c,cmd,KeyEvent.VK_Y,()->history(false));
+        }
+        bind(code,cmd,KeyEvent.VK_V,code::paste);
+        for(char key:"CDVGU".toCharArray())bind(board,cmd,key,()->board.ops.shortcut(key));
+        bind(this,0,KeyEvent.VK_F11,()->{
+            if(window!=null){
+                var screen=window.getGraphicsConfiguration().getDevice();
+                screen.setFullScreenWindow(screen.getFullScreenWindow()==window?null:window);
+            }
+        });
+        bind(board,0,KeyEvent.VK_F2,()->tools.edit(board.selection));
+        bind(board,0,KeyEvent.VK_DELETE,()->tools.delete(board.selection,0));
+        bind(board,0,KeyEvent.VK_BACK_SPACE,()->tools.delete(board.selection,0));
+        bind(board,0,KeyEvent.VK_INSERT,()->tools.add(Kind.ACTION,null));
+        bind(board,InputEvent.SHIFT_DOWN_MASK,KeyEvent.VK_F10,()->tools.menu(board.selection,null,20,20));
+    }
+    private void showGuideMenu(JButton anchor){
+        var menu=new JPopupMenu();
+        menu.setBorder(BorderFactory.createLineBorder(theme.border));
+        for(var guide:SyntaxGuide.values()){
+            if(guide==SyntaxGuide.QUICK)continue;
+            var item=new JMenuItem(guide.title);
+            item.addActionListener(e->showGuide(guide));
+            menu.add(item);
+        }
+        menu.show(anchor,0,anchor.getHeight());
+    }
+
+    private void showGuide(SyntaxGuide guide){
+        var panel=new GuidePanel(guide,theme,Math.clamp(getWidth()-70,580,860));
+        JOptionPane.showMessageDialog(this,panel,Language.tr(guide.title),JOptionPane.PLAIN_MESSAGE);
+    }
+
+    private void help(){
+        JOptionPane.showMessageDialog(this,"Введите PlantUML слева. Справа нажмите на стрелку, чтобы добавить шаг.\n"
+            +"«Фигуры» открывает библиотеку. Перетащите фигуру или нажмите на неё и на холст. Esc отменяет вставку.\n"
+            +"Перетащите фигуры на вкладку «Избранное». В «Настройках» панели фигур можно скрыть разделы.\n"
+            +"Для свободной расстановки выберите «Создать → Свободная схема · UML».\n"
+            +"«Стиль» настраивает заливку, линии и текст. В списке уровней первый объект находится сверху.\n"
+            +"Для связи выделите первую фигуру и перенесите связь на вторую.\n"
+            +"Двойной щелчок или F2 меняет подпись. Delete удаляет выделенный блок.\n"
+            +"Перетаскивание меняет позицию. Shift + перенос на стрелку меняет порядок.\n"
+            +"Правый щелчок открывает команды для веток и циклов.\n"
+            +"Светлая и тёмная темы — Ctrl или Cmd + Shift + L. PNG и SVG остаются светлыми.\n"
+            +"Масштаб — Ctrl или Cmd + колесо. Панорама — потяните фон.\n"
+            +"Если схема вне экрана, нажмите «Вернуться к модели» на холсте.\n\n"
+            +"Activity: start, :действие;, if, else, endif, while, fork, stop.\n"
+            +"Sequence и Component: простые объявления и связи. См. меню «Создать».\n"
+            +"Сохранить · .puml с позициями для ProPlantUML. Другие редакторы строят схему заново.\n"
+            +"Экспорт · SVG сохраняет вид схемы. Для чистого текста выберите PlantUML без координат.",
+            "ProPlantUML 0.7.1 · Локальный редактор",JOptionPane.PLAIN_MESSAGE);
+    }
+    private void find(){
+        if(!left.isVisible())toggleSource();
+        String s=JOptionPane.showInputDialog(this,Language.tr("Найти в коде"),search);
+        if(s==null||s.isEmpty())return;
+        search=s;
+        int i=text.indexOf(s,code.getSelectionEnd());
+        if(i<0)i=text.indexOf(s);
+        if(i<0)tools.note("Совпадений нет");
+        else{code.requestFocusInWindow();code.select(i,i+s.length());}
+    }
+    private void title(){
+        String name=(dirty()?"●  ":"")+(path==null?"Без имени.puml":path.getFileName());
+        if(name.regionMatches(true,0,"<html",0,5))name=" "+name;
+        file.setText(workspace==null&&name.length()>36?name.substring(0,32)+"…":name);
+        if(workspace!=null)workspace.title(this,file.getText());else if(window!=null)window.setTitle(name+" — ProPlantUML");
+        undo.setEnabled(history.undoable());redo.setEnabled(history.redoable());
+    }
+    private boolean dirty(){return !text.equals(saved);}
+    private void load(Path p,Document doc){
+        forgetRecovery();backup.stop();copies=null;history.clear();path=p;format=doc;saved=doc.text();text=saved;
+        order.setSelected(false);updateOrder();board.reorder=false;
+        pending(true);review.type.setSelectedItem(Review.Type.AUTO);code.update(text,0);title();parse();
+    }
+    private void typed(String value,int before,int after){
+        history.record(text,value,before,after,true);text=value;
+        pending(false);title();debounce.restart();
+    }
+    private void history(boolean reverse){
+        var change=history.step(text,reverse);
+        if(change==null)return;
+        text=change.text();pending(false);code.update(text,change.caret());title();parse();
+    }
+    private void pending(boolean reset){
+        ++revision;problem=null;review.showReport(null);committing=false;errorLine=-1;
+        if(parsing!=null)parsing.cancel(false);
+        debounce.stop();tools.ready=false;
+        board.pending(reset?"Открытие…":"",reset);
+        status.setForeground(theme.wire);status.setText(Language.tr("Обновление…"));
+    }
+    private void parse(){
+        if(worker.isShutdown())return;
+        Source snapshot=new Source(revision,text);
+        parsing=worker.submit(()->{
+            try{
+                Scene scene=Layout.create(Parser.parse(snapshot));
+                SwingUtilities.invokeLater(()->{if(snapshot.revision()==revision)publish(scene,code.row());});
+            }catch(RuntimeException ex){SwingUtilities.invokeLater(()->{
+                if(snapshot.revision()!=revision)return;
+                String message="Не удалось построить схему";
+                if(ex instanceof Problem p){
+                    problem=p;review();errorLine=p.row;message="Строка "+(p.row+1)+" · "+p.getMessage();
+                }
+                status.setForeground(theme.warning);status.setText(message);
+                board.pending(board.scene==null?"Проверьте исходный текст":"Предыдущая версия · правки отключены",false);
+                code.highlight(text);
+            });}
+        });
+    }
+    private void commands(Model m){
+        add.setText(Language.tr(switch(m.profile()){case ACTIVITY->"+ Действие";case SEQUENCE->"+ Участник";case COMPONENT->"+ Блок";}));
+        decision.setText(Language.tr(m.profile()==Profile.ACTIVITY?"+ Условие":"+ Связь"));
+    }
+    private void publish(Scene scene,int row){
+        var m=scene.model();
+        mode.setText(switch(m.profile()){case ACTIVITY -> "Activity";case COMPONENT -> m.mixed()?"UML":"Component";case SEQUENCE -> "Sequence";});
+        commands(m);
+        code.highlight(text);
+        tools.ready=true;problem=null;board.publish(scene,row);review();compactBar();
+        if(focusAlias!=null){
+            m.all().stream().filter(n->n.endpoint()&&n.a().equals(focusAlias)).findFirst().ifPresent(n->jump(n.line()));
+            focusAlias=null;
+        }
+        status.setForeground(scene.overlap()?theme.warning:theme.wire);
+        tools.note(scene.overlap()?"Фигуры перекрываются · порядок можно изменить в разделе «Стиль»":
+                "Готово   ·   "+m.all().size()+" элементов   ·   Двойной щелчок для изменения");
+    }
+    private void commit(Changes.Plan plan){
+        if(!tools.ready || plan.base().revision()!=revision || plan.edits().isEmpty())return;
+        Model before=board.scene.model();
+        int oldCaret=code.getCaretPosition();
+        committing=true;tools.ready=false;board.pending("",false);
+        parsing=worker.submit(()->{
+            try{
+                String next=plan.result(plan.base().revision());
+                Model after=Parser.parse(new Source(plan.base().revision()+1,next));
+                if(plan.geometry() && !before.roots().equals(after.roots()) && before.profile()!=Profile.COMPONENT)
+                    throw new IllegalArgumentException("Изменение позиции затронуло алгоритм");
+                Scene scene=Layout.create(after);
+                SwingUtilities.invokeLater(()->{
+                    if(revision!=plan.base().revision())return;
+                    int caret=plan.focus()<0?Math.min(next.length(),oldCaret):
+                            after.offset(Math.min(after.lines().size()-1,plan.focus()));
+                    history.record(text,next,oldCaret,caret,false);
+                    committing=false;revision++;text=next;code.update(next,caret);title();publish(scene,code.row());
+                });
+            }catch(RuntimeException ex){SwingUtilities.invokeLater(()->{
+                if(revision!=plan.base().revision())return;
+                committing=false;tools.ready=true;board.publish(board.scene,code.row());
+                tools.note(ex instanceof IllegalArgumentException?"Отменено · "+ex.getMessage():"Изменение отклонено");
+            });}
+        });
+    }
+    private void start(String template){
+        leave(()->{
+            load(null,new Document(template,"\n",false,null));
+            if(template.equals(BPMN)||template.equals(K8S)){
+                panel(palette);
+                palette.showGroup(template.equals(BPMN)?Stencil.Group.EVENTS:Stencil.Group.WORKLOAD);
+            }
+        });
+    }
+    void leave(Runnable done){
+        if(busy || committing){tools.note("Дождитесь завершения операции");return;}
+        if(!dirty()){done.run();return;}
+        var question=new Object[]{label(file.getText()),Language.tr("Сохранить изменения?")};
+        int result=JOptionPane.showOptionDialog(this,question,"ProPlantUML",JOptionPane.DEFAULT_OPTION,
+                JOptionPane.QUESTION_MESSAGE,null,Language.tr(new String[]{"Сохранить","Не сохранять","Отмена"}),Language.tr("Сохранить"));
+        if(result==1)done.run();
+        else if(result==0)save(false,done);
+    }
+    public void close(){leave(()->{shutdown();if(window!=null)window.dispose();});}
+    void shutdown(){revision++;forgetRecovery();backup.stop();palette.cancelDrag();debounce.stop();worker.shutdownNow();io.shutdown();}
+    private Path choose(boolean saving,String extension){
+        var dialog=new FileDialog(window,saving?"Сохранить":Language.tr("Открыть PlantUML"),saving?FileDialog.SAVE:FileDialog.LOAD);
+        if(path!=null)dialog.setDirectory(path.getParent().toString());
+        if(saving)dialog.setFile("diagram"+extension);
+        dialog.setVisible(true);
+        String name=dialog.getFile();String dir=dialog.getDirectory();dialog.dispose();
+        if(name==null || dir==null)return null;
+        if(saving && !name.toLowerCase(java.util.Locale.ROOT).endsWith(extension))name+=extension;
+        return Path.of(dir,name);
+    }
+    private <T> void fileJob(Callable<T> work,Consumer<T> success){
+        busy=true;tools.note("Выполняется операция с файлом…");
+        io.submit(()->{
+            try{
+                T result=work.call();
+                SwingUtilities.invokeLater(()->{busy=false;success.accept(result);});
+            }catch(Exception e){
+                SwingUtilities.invokeLater(()->{
+                    busy=false;tools.note("Операция отменена");
+                    JTextArea msg=new JTextArea(e instanceof IOException||e instanceof IllegalArgumentException?
+                            e.getMessage():"Не удалось завершить операцию",4,38);
+                    msg.setLineWrap(true);msg.setWrapStyleWord(true);msg.setEditable(false);
+                    JOptionPane.showMessageDialog(this,msg,Language.tr("Ошибка файла"),JOptionPane.ERROR_MESSAGE);
+                });
+            }
+        });
+    }
+    private void open(){
+        leave(()->{
+            Path selected=choose(false,".puml");
+            if(selected==null)return;
+            long base=revision;
+            fileJob(()->FilesLocal.open(selected),doc->{
+                if(revision==base)load(selected,doc);
+                else tools.note("Документ изменился. Открытие отменено");
+            });
+        });
+    }
+    private void save(boolean copy,Runnable done) {
+        if(busy || committing){tools.note("Дождитесь завершения операции");return;}
+        Path target=copy||path==null?choose(true,".puml"):path;
+        if(target==null)return;
+        String snapshot=text;Document doc=format;boolean same=target.equals(path);
+        history.boundary();
+        fileJob(()->{
+            byte[] data=doc.encode(snapshot);
+            FilesLocal.save(target,data,same?doc.digest():null);
+            return new Document(snapshot,doc.separator(),doc.bom(),FilesLocal.hash(data));
+        },result->{
+            format=result;saved=result.text();path=target;title();
+            tools.note(dirty()?"Записана предыдущая версия. Есть новые изменения":"Сохранено");
+            if(done!=null && !dirty())done.run();
+        });
+    }
+    enum Export {
+        SVG("SVG · векторная схема",".svg"),
+        PNG("PNG · 1×",".png"), PNG2("PNG · 2×",".png"),
+        SOURCE("PlantUML с координатами",".puml"),
+        DIRECTIONS("PlantUML с направлениями связей",".puml"),
+        CLEAN("PlantUML без координат",".puml");
+        final String label,extension;
+        Export(String label,String extension){this.label=label;this.extension=extension;}
+        byte[] bytes(Scene scene,Document doc) throws IOException {
+            var model=scene.model();
+            return switch(this){
+                case SVG -> Svg.render(scene);
+                case PNG,PNG2 -> Painter.png(scene,this==PNG?1:2);
+                case DIRECTIONS -> doc.encode(scene.directionalSource());
+                case SOURCE -> doc.encode(model.source().text());
+                case CLEAN -> doc.encode(new Changes(model).clear(true).result(model.source().revision()));
+            };
+        }
+    }
+    private void export(Export type){
+        if(busy||!tools.ready){tools.note("Дождитесь актуальной схемы");return;}
+        Scene scene=board.scene;
+        Path target=choose(true,type.extension);
+        if(target==null)return;
+        if(!tools.ready || board.scene!=scene){tools.note("Схема изменилась. Выберите экспорт снова");return;}
+        if(target.equals(path)){tools.note("Для экспорта выберите другое имя");return;}
+        Document doc=format;
+        fileJob(()->{
+            FilesLocal.save(target,type.bytes(scene,doc),null);return true;
+        },ignored->tools.note("Экспорт завершён"));
+    }
+}

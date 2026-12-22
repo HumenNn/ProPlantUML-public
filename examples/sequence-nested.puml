@@ -1,0 +1,23 @@
+@startuml
+actor "Клиент" as Client
+participant "Шина" as Bus
+participant "Сервис" as API
+queue "События" as Events
+Client -> Bus : GET /status
+loop Повтор до двух раз
+  Bus -> API : GET /status
+  alt Успех
+    API --> Bus : 200 OK
+  else Ошибка
+    API --> Bus : 503 Unavailable
+    opt Таймаут
+      Bus ->> Events : Записать таймаут
+    end
+  end
+end
+par Аудит
+  Bus ->> Events : Записать результат
+else Ответ
+  Bus --> Client : Статус
+end
+@enduml

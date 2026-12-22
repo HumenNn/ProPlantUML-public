@@ -1,0 +1,21 @@
+@startuml
+allowmixing
+rectangle "Старт" as Begin <<start_none>>
+rectangle "Проверить заявку" as Check <<user_task>>
+rectangle "Одобрено?" as Gateway <<exclusive>>
+rectangle "Отправить ответ" as Reply <<send_task>>
+rectangle "Вернуть на доработку" as ReturnTask <<service_task>>
+rectangle "Завершение" as End <<end_none>>
+' @proplantuml v1 pos Begin 50 120
+' @proplantuml v1 pos Check 235 120
+' @proplantuml v1 pos Gateway 445 120
+' @proplantuml v1 pos Reply 690 120
+' @proplantuml v1 pos ReturnTask 235 340
+' @proplantuml v1 pos End 880 120
+Begin --> Check
+Check --> Gateway
+Gateway --> Reply : Да
+Gateway --> ReturnTask : Нет
+ReturnTask --> Check
+Reply --> End
+@enduml

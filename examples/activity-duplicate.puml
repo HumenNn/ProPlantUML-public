@@ -1,0 +1,9 @@
+@startuml
+start
+if (Запрос принят?) then (да)
+  :Записать статус;
+else (нет)
+  :Записать статус;
+endif
+stop
+@enduml

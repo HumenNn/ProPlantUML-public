@@ -1,0 +1,9 @@
+@startuml
+participant "Шина" as Bus
+participant "Очередь" as Q
+alt Успех
+Bus -> Q : Отправить
+else Ошибка
+Bus -> Bus : Повторить
+end
+@enduml

@@ -1,0 +1,14 @@
+@startuml
+allowmixing
+class "Заказ\n- id : UUID\n+ оплатить()" as Order
+class "Позиция\n- количество : int\n+ сумма()" as Item
+interface "Оплата\n\n+ провести()" as Payment
+class "Карта\n- номер : String\n+ провести()" as Card
+Order *-- Item
+Order ..> Payment
+Card ..|> Payment
+' @proplantuml v1 pos Order 150 100
+' @proplantuml v1 pos Item 510 100
+' @proplantuml v1 pos Payment 150 375
+' @proplantuml v1 pos Card 510 375
+@enduml

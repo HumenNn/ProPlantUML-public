@@ -1,0 +1,12 @@
+@startuml
+' Проверка статуса уведомления. Данные вымышлены.
+[Портал] as Portal
+[Шина интеграции] as ESB
+[Сервис уведомлений] as Notify
+
+Portal  -->  ESB : GET /messages/42
+ESB --> Notify : Статус сообщения
+Notify ..> ESB : DELIVERED
+ESB ..> Portal : 200 OK
+' @proplantuml v1 pos ESB 320 144
+@enduml

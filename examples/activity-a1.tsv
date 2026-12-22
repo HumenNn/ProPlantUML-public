@@ -1,0 +1,13 @@
+file	state	actions	decisions	stops	paths	problem_line
+activity.puml	READY	7	2	1	3	-
+activity-moved.puml	READY	7	2	1	3	-
+activity-edited.puml	READY	8	2	1	3	-
+activity-reordered.puml	READY	8	2	1	3	-
+activity-duplicate.puml	READY	2	1	1	2	-
+activity-pinned-if.puml	READY	2	1	1	2	-
+activity-early-stop.puml	READY	4	1	2	2	-
+activity-unreachable.puml	INVALID	-	-	-	-	10
+activity-incomplete.puml	INVALID	-	-	-	-	3
+activity-unknown.puml	UNSUPPORTED	-	-	-	-	3
+activity-extended.puml	UNSUPPORTED	-	-	-	-	2
+blocked.txt	BLOCKED	-	-	-	-	2
