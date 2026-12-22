@@ -120,7 +120,7 @@ public final class Workspace extends JPanel {
         header.setPreferredSize(new Dimension(1,58));
         var title=new JLabel("ProPlantUML");
         title.setFont(new Font(Font.SANS_SERIF,Font.BOLD,19));title.setForeground(Color.WHITE);
-        var version=new JLabel("v0.9.0");
+        var version=new JLabel("v0.10.0");
         version.setForeground(new Color(0x9EB9CC));
         brand.add(title);brand.add(version);brand.setOpaque(false);
         var brandCenter=new JPanel(new GridBagLayout());

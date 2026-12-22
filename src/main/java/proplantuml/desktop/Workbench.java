@@ -403,6 +403,10 @@ public final class Workbench extends JPanel {
         guides.addActionListener(e->showGuideMenu(guides));
         guideBar.add(guides);
         guideBar.add(Box.createHorizontalGlue());
+        var assist=button("…",this::complete);
+        assist.setToolTipText(Language.tr("Подсказки кода · Ctrl+Space"));
+        assist.getAccessibleContext().setAccessibleName(assist.getToolTipText());
+        leftBar.add(assist);
         leftBar.add(Box.createHorizontalGlue());
         Dimension toggleSize=new Dimension(themeSwitch.getFontMetrics(themeSwitch.getFont()).stringWidth("Светлая тема")+25,34);
         themeSwitch.setPreferredSize(toggleSize);themeSwitch.setMaximumSize(toggleSize);
@@ -606,7 +610,7 @@ public final class Workbench extends JPanel {
         if(workspace==null){
             var brand=label("  ProPlantUML   ");brand.setForeground(Color.WHITE);brand.setFont(font(19,Font.BOLD));
             h.add(brand);
-            var version=label("v0.9.0     ");version.setForeground(new Color(0x9EB9CC));h.add(version);
+            var version=label("v0.10.0     ");version.setForeground(new Color(0x9EB9CC));h.add(version);
             file.setForeground(new Color(0xBBD1E0));h.add(file);h.add(Box.createHorizontalGlue());
             h.setPreferredSize(new Dimension(1,58));
         }else h.setOpaque(false);
@@ -653,6 +657,9 @@ public final class Workbench extends JPanel {
             bind(c,cmd,KeyEvent.VK_Y,()->history(false));
         }
         bind(code,cmd,KeyEvent.VK_V,code::paste);
+        bind(code,InputEvent.CTRL_DOWN_MASK,KeyEvent.VK_SPACE,this::complete);
+        bind(code,cmd,KeyEvent.VK_G,this::lineDialog);
+        bind(code,cmd|InputEvent.SHIFT_DOWN_MASK,KeyEvent.VK_F,this::replaceDialog);
         for(char key:"ACDVGU".toCharArray())bind(board,cmd,key,()->board.ops.shortcut(key));
         bind(this,0,KeyEvent.VK_F11,()->{
             if(window!=null){
@@ -700,7 +707,7 @@ public final class Workbench extends JPanel {
             +"Sequence и Component: простые объявления и связи. См. меню «Создать».\n"
             +"Сохранить · .puml с позициями для ProPlantUML. Другие редакторы строят схему заново.\n"
             +"Экспорт · SVG сохраняет вид схемы. Для чистого текста выберите PlantUML без координат.",
-            "ProPlantUML 0.9.0 · Локальный редактор",JOptionPane.PLAIN_MESSAGE);
+            "ProPlantUML 0.10.0 · Локальный редактор",JOptionPane.PLAIN_MESSAGE);
     }
     void commandsDialog(){
         var menu=new CommandSearch();
@@ -710,6 +717,9 @@ public final class Workbench extends JPanel {
         menu.command("Стиль и уровни",()->panel(inspector));
         menu.command("Код",this::toggleSource);
         menu.command("Найти в коде",this::find);
+        menu.command("Найти и заменить",this::replaceDialog);
+        menu.command("Перейти к строке",this::lineDialog);
+        menu.command("Подсказки кода · Ctrl+Space",this::complete);
         menu.command("Мини-карта",this::map);
         menu.command("Привязка к сетке",this::grid);
         menu.command("Сменить тему",this::toggleTheme);
@@ -734,6 +744,71 @@ public final class Workbench extends JPanel {
             });
         }
         menu.show(this,theme);
+    }
+
+    private void lineDialog(){
+        String value=JOptionPane.showInputDialog(this,Language.tr("Перейти к строке"),code.row()+1);
+        if(value==null)return;
+        try{
+            int line=Integer.parseInt(value.strip());
+            if(line<1||line>code.getDocument().getDefaultRootElement().getElementCount())
+                throw new NumberFormatException();
+            jump(line-1);
+        }catch(NumberFormatException ex){tools.note(Language.tr("Проверьте номер строки"));}
+    }
+
+    private void complete(){
+        if(!left.isVisible())toggleSource();
+        code.requestFocusInWindow();
+        int caret=code.getCaretPosition();
+        long base=revision;
+        var result=CodeAssist.suggestions(text,caret);
+        if(result.items().isEmpty()){tools.note(Language.tr("Совпадений нет"));return;}
+        var menu=new CommandSearch();
+        result.items().forEach((label,insertion)->menu.add(label,()->{
+            if(base!=revision)return;
+            code.select(result.start(),caret);
+            history.boundary();
+            code.replaceSelection(insertion);
+            history.boundary();
+            code.requestFocusInWindow();
+        }));
+        menu.show(this,theme,Language.tr("Подсказки кода · Ctrl+Space"));
+    }
+
+    private void replaceDialog(){
+        if(!left.isVisible())toggleSource();
+        var term=new JTextField(search,26);
+        var value=new JTextField(26);
+        var panel=new JPanel(new GridLayout(0,1,0,5));
+        panel.add(new JLabel(Language.tr("Найти в коде")));panel.add(term);
+        panel.add(new JLabel(Language.tr("Заменить на")));panel.add(value);
+        String[] options=Language.tr(new String[]{"Заменить следующее","Заменить все","Отмена"});
+        long base=revision;
+        int choice=JOptionPane.showOptionDialog(this,panel,Language.tr("Найти и заменить"),
+                JOptionPane.DEFAULT_OPTION,JOptionPane.PLAIN_MESSAGE,null,options,options[0]);
+        if(choice<0||choice>1||revision!=base||term.getText().isEmpty())return;
+        search=term.getText();
+        int start=text.indexOf(search,code.getSelectionStart());
+        if(start<0)start=text.indexOf(search);
+        if(start<0){tools.note(Language.tr("Совпадений нет"));return;}
+        try{
+            String replacement=value.getText();
+            int end=start+search.length();
+            if(choice==1){
+                var result=CodeAssist.replaceAll(text,search,replacement);
+                if(JOptionPane.showConfirmDialog(this,Language.tr("Заменить все совпадения, включая комментарии?")+" "+result.count(),
+                        Language.tr("Найти и заменить"),JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION||base!=revision)return;
+                start=0;
+                end=text.length();
+                replacement=result.text();
+            }
+            history.boundary();
+            code.select(start,end);
+            code.replaceSelection(replacement);
+            history.boundary();
+            code.requestFocusInWindow();
+        }catch(IllegalArgumentException ex){tools.note(ex.getMessage());}
     }
 
     private void find(){
@@ -770,7 +845,7 @@ public final class Workbench extends JPanel {
         text=change.text();pending(false);code.update(text,change.caret());title();parse();
     }
     private void pending(boolean reset){
-        ++revision;problem=null;review.showReport(null);committing=false;errorLine=-1;
+        code.clearError();++revision;problem=null;review.showReport(null);committing=false;errorLine=-1;
         if(parsing!=null)parsing.cancel(false);
         debounce.stop();tools.ready=false;
         board.pending(reset?"Открытие…":"",reset);
@@ -787,7 +862,7 @@ public final class Workbench extends JPanel {
                 if(snapshot.revision()!=revision)return;
                 String message="Не удалось построить схему";
                 if(ex instanceof Problem p){
-                    problem=p;review();errorLine=p.row;message="Строка "+(p.row+1)+" · "+p.getMessage();
+                    problem=p;review();errorLine=p.row;code.markError(p.row);message="Строка "+(p.row+1)+" · "+p.getMessage();
                 }
                 status.setForeground(theme.warning);status.setText(message);
                 board.pending(board.scene==null?"Проверьте исходный текст":"Предыдущая версия · правки отключены",false);

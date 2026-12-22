@@ -10,6 +10,18 @@ import static proplantuml.desktop.PaletteChecks.*;
 
 final class InteractionChecks {
     static void run()throws Exception{
+        String partial="participant \"Gateway\" as API\nAPI -> AP";
+        var completion=CodeAssist.suggestions(partial,partial.length());
+        check(completion.items().containsKey("API")&&completion.start()==partial.length()-2,"Alias completion");
+        String snippet=CodeAssist.suggestions("  if",4).items().get("if … endif");
+        check(snippet.endsWith("\n  endif"),"Block indentation");
+        scene("@startuml\nstart\n  "+snippet+"\nstop\n@enduml\n");
+        var replaced=CodeAssist.replaceAll("a$ a$","a$","$1");
+        check(replaced.count()==2&&replaced.text().equals("$1 $1"),"Literal replacements");
+        try{
+            CodeAssist.replaceAll("x".repeat(8192),"x","xx");
+            throw new AssertionError("Oversized replacement");
+        }catch(IllegalArgumentException expected){}
         String code=FilesLocal.open(Path.of("examples/sequence-nested.puml")).text();
         var nested=scene(code);
         var m=nested.model();

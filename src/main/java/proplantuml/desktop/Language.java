@@ -11,6 +11,15 @@ final class Language {
     private static final Map<String,String> words=new HashMap<>();
     static {
         for(String line:"""
+            Подсказки кода · Ctrl+Space¦Code completion · Ctrl+Space
+            Найти и заменить¦Find and replace
+            Перейти к строке¦Go to line
+            Проверьте номер строки¦Check the line number
+            Заменить на¦Replace with
+            Заменить следующее¦Replace next
+            Заменить все¦Replace all
+            Заменить все совпадения, включая комментарии?¦Replace all matches, including comments?
+            Совпадений нет¦No matches
             Выделить фигуры этого типа¦Select shapes of this type
             Выделить все фигуры¦Select all shapes
             Выделено фигур¦Selected shapes

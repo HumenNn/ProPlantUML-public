@@ -85,6 +85,25 @@ final class CodePane extends JTextPane {
         try{return getDocument().getText(0,getDocument().getLength());}
         catch(BadLocationException e){throw new AssertionError(e);}
     }
+    private Object errorMark;
+    void clearError(){
+        if(errorMark!=null)getHighlighter().removeHighlight(errorMark);
+        errorMark=null;
+    }
+
+    void markError(int row){
+        clearError();
+        var root=getDocument().getDefaultRootElement();
+        if(row<0||row>=root.getElementCount())return;
+        var line=root.getElement(row);
+        int end=Math.min(line.getEndOffset(),getDocument().getLength());
+        try{
+            Color c=theme.warning;
+            errorMark=getHighlighter().addHighlight(line.getStartOffset(),end,
+                    new DefaultHighlighter.DefaultHighlightPainter(new Color(c.getRed(),c.getGreen(),c.getBlue(),65)));
+        }catch(BadLocationException ignored){clearError();}
+    }
+
     int row(){return getDocument().getDefaultRootElement().getElementIndex(getCaretPosition());}
     int offset(int line){
         Element root=getDocument().getDefaultRootElement();

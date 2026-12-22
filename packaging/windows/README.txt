@@ -1,4 +1,4 @@
-ProPlantUML 0.9.0 for Windows ARM64 and x64
+ProPlantUML 0.10.0 for Windows ARM64 and x64
 
 Extract this folder. Use an approved, up-to-date Windows OpenJDK 21+.
 Either set JAVA_HOME, add the JDK to PATH or place it in jdk\ next to Start.cmd.

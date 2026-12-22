@@ -35,8 +35,12 @@ final class CommandSearch {
     }
 
     void show(Component parent,Theme theme){
+        show(parent,theme,Language.tr("Поиск команд и объектов…"));
+    }
+
+    void show(Component parent,Theme theme,String title){
         var dialog=new JDialog(SwingUtilities.getWindowAncestor(parent),
-                Language.tr("Поиск команд и объектов…"),Dialog.ModalityType.APPLICATION_MODAL);
+                title,Dialog.ModalityType.APPLICATION_MODAL);
         dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         var body=new JPanel(new BorderLayout(0,8));
         body.setBorder(BorderFactory.createEmptyBorder(12,12,12,12));
