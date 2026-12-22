@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")"
 if [ -n "${JAVA_HOME:-}" ]; then PATH="$JAVA_HOME/bin:$PATH"; fi
-export LC_ALL=C
+if [ "$(uname -s)" = Linux ]; then export LC_ALL=C.UTF-8; else export LC_ALL=C; fi
 mkdir -p build dist
 work=$(mktemp -d build/compile.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT

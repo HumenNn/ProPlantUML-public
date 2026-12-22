@@ -18,7 +18,7 @@ public final class Workspace extends JPanel {
     private final JPanel actions=new JPanel(new FlowLayout(FlowLayout.RIGHT,0,0));
     private final JPanel editorActions=new JPanel(new BorderLayout());
     private final JPanel historyActions=new JPanel(new BorderLayout());
-    final DocumentTabs tabs=new DocumentTabs(this::selectPage,page->closePage(page,false),()->addPage(null));
+    final DocumentTabs tabs=new DocumentTabs(this,this::selectPage,page->closePage(page,false),()->addPage(null));
     private Workbench active;
     private int pageId;
     void theme(Theme t){
@@ -33,7 +33,41 @@ public final class Workspace extends JPanel {
         super.doLayout();
     }
 
-    private void selectPage(Workbench page){
+    private final java.util.Set<Workbench> pinned=new java.util.HashSet<>();
+
+    boolean pinned(Workbench page){return pinned.contains(page);}
+
+    void pin(Workbench page){
+        if(!pages.contains(page))return;
+        if(!pinned.remove(page))pinned.add(page);
+        move(page,pinned(page)?pinned.size()-1:pinned.size());
+        tabs.rename(page,page.name());
+    }
+
+    void move(Workbench page,int target){
+        if(!pages.contains(page))return;
+        int index=pinned(page)?Math.clamp(target,0,pinned.size()-1):
+                Math.clamp(target,pinned.size(),pages.size()-1);
+        pages.remove(page);
+        pages.add(index,page);
+        tabs.move(page,index);
+    }
+
+    void closeOthers(Workbench keep){
+        selectPage(keep);
+        var others=pages();
+        others.removeIf(page->page==keep||pinned(page));
+        closeNext(others);
+    }
+
+    private void closeNext(List<Workbench> remaining){
+        if(remaining.isEmpty())return;
+        var page=remaining.removeFirst();
+        if(!pages.contains(page)||pinned(page))closeNext(remaining);
+        else closePage(page,false,()->closeNext(remaining));
+    }
+
+    void selectPage(Workbench page){
         if(!pages.contains(page))return;
         if(page!=active){
             active=page;
@@ -72,8 +106,8 @@ public final class Workspace extends JPanel {
                 ()->catalog(""),()->current().catalogFile(false),()->current().catalogFile(true),this::library,()->current().versions(),()->current().snapshot(true)}));
         JButton canvas=Workbench.toolbarButton("Холст ▾",()->{});
         canvas.addActionListener(e->menu(canvas,new String[]{
-            "Мини-карта","Привязка к сетке","Горячие клавиши…","Общая палитра…","Экспорт настроек…","Импорт настроек…","Жесты и команды"},
-            new Runnable[]{()->current().map(),()->current().grid(),()->current().keys(),this::colors,()->current().settings(true),
+            "Поиск команд и объектов…","Мини-карта","Привязка к сетке","Горячие клавиши…","Общая палитра…","Экспорт настроек…","Импорт настроек…","Жесты и команды"},
+            new Runnable[]{()->current().commandsDialog(),()->current().map(),()->current().grid(),()->current().keys(),this::colors,()->current().settings(true),
                 ()->current().settings(false),()->current().gestures()}));
         JButton language=Workbench.toolbarButton("RU / EN",()->{});
         language.addActionListener(e->{
@@ -86,7 +120,7 @@ public final class Workspace extends JPanel {
         header.setPreferredSize(new Dimension(1,58));
         var title=new JLabel("ProPlantUML");
         title.setFont(new Font(Font.SANS_SERIF,Font.BOLD,19));title.setForeground(Color.WHITE);
-        var version=new JLabel("v0.7.1");
+        var version=new JLabel("v0.8.0");
         version.setForeground(new Color(0x9EB9CC));
         brand.add(title);brand.add(version);brand.setOpaque(false);
         var brandCenter=new JPanel(new GridBagLayout());
@@ -209,18 +243,21 @@ public final class Workspace extends JPanel {
         closePage(current(),all);
     }
     private void closePage(Workbench page,boolean all){
+        closePage(page,all,()->{});
+    }
+    private void closePage(Workbench page,boolean all,Runnable next){
         if(page==null||!pages.contains(page))return;
         page.leave(()->{
             int index=pageIndex(page);
             if(index<0)return;
-            page.shutdown();pages.remove(index);documents.remove(page);tabs.removePage(page);
+            page.shutdown();pinned.remove(page);pages.remove(index);documents.remove(page);tabs.removePage(page);
             if(pages.isEmpty()){
                 active=null;editorActions.removeAll();historyActions.removeAll();
                 if(frame!=null)frame.dispose();
                 return;
             }
             if(page==active)selectPage(pages.get(Math.min(index,pages.size()-1)));
-            if(all)close(true);
+            if(all)close(true);else next.run();
         });
     }
 }

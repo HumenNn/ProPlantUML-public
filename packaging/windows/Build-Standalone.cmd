@@ -17,7 +17,7 @@ if exist "%~dp0ProPlantUML" (
 set "STAGE=%TEMP%\ProPlantUML-%RANDOM%-%RANDOM%"
 mkdir "%STAGE%" || exit /b 1
 copy /b "%~dp0ProPlantUML.jar" "%STAGE%\ProPlantUML.jar" || exit /b 1
-"%PACKAGER%" --type app-image --dest "%~dp0." --name ProPlantUML --app-version 0.7.1 --input "%STAGE%" --main-jar ProPlantUML.jar --main-class proplantuml.Main --add-modules java.desktop --java-options "-Xmx512m"
+"%PACKAGER%" --type app-image --dest "%~dp0." --name ProPlantUML --app-version 0.8.0 --input "%STAGE%" --main-jar ProPlantUML.jar --main-class proplantuml.Main --add-modules java.desktop --java-options "-Xmx512m"
 set "RESULT=%ERRORLEVEL%"
 del "%STAGE%\ProPlantUML.jar"
 rmdir "%STAGE%"

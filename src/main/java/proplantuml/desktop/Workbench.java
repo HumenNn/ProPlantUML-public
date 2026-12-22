@@ -417,8 +417,8 @@ public final class Workbench extends JPanel {
 
         order.setFocusable(false);order.setFont(font(12,Font.PLAIN));
         order.addActionListener(e->{updateOrder();board.reorder=order.isSelected();
-            tools.note(board.reorder?"Отпустите шаг на стрелке для изменения порядка":"Перетаскивание меняет позицию");});
-        order.setToolTipText("Перенос между ветками. Также работает Shift + перетаскивание");
+            tools.note(board.reorder?"Перетащите блок на стрелку, чтобы изменить порядок шагов":"Перетаскивание меняет позицию");});
+        order.setToolTipText("Перетащите блок на стрелку, чтобы изменить порядок шагов");
         bar.add(shapes);bar.add(styleButton);bar.add(Box.createHorizontalStrut(3));bar.add(sourceToggle);bar.add(Box.createHorizontalStrut(8));bar.add(add);bar.add(decision);bar.add(order);bar.add(Box.createHorizontalGlue());
         bar.add(button("Сброс",tools::reset));bar.add(button("−",()->board.zoom(1/1.2)));
         zoom.setMinimumSize(new Dimension(41,24));zoom.setPreferredSize(new Dimension(41,24));
@@ -606,7 +606,7 @@ public final class Workbench extends JPanel {
         if(workspace==null){
             var brand=label("  ProPlantUML   ");brand.setForeground(Color.WHITE);brand.setFont(font(19,Font.BOLD));
             h.add(brand);
-            var version=label("v0.7.1     ");version.setForeground(new Color(0x9EB9CC));h.add(version);
+            var version=label("v0.8.0     ");version.setForeground(new Color(0x9EB9CC));h.add(version);
             file.setForeground(new Color(0xBBD1E0));h.add(file);h.add(Box.createHorizontalGlue());
             h.setPreferredSize(new Dimension(1,58));
         }else h.setOpaque(false);
@@ -642,6 +642,7 @@ public final class Workbench extends JPanel {
     private void shortcuts(){
         int cmd=GraphicsEnvironment.isHeadless()?InputEvent.CTRL_DOWN_MASK:Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
         bind(this,0,KeyEvent.VK_ESCAPE,board::cancel);
+        bind(this,cmd|InputEvent.SHIFT_DOWN_MASK,KeyEvent.VK_P,this::commandsDialog);
         bind(this,cmd|InputEvent.SHIFT_DOWN_MASK,KeyEvent.VK_L,this::toggleTheme);
         bind(this,cmd,KeyEvent.VK_S,()->save(false,null));bind(this,cmd|InputEvent.SHIFT_DOWN_MASK,KeyEvent.VK_S,()->save(true,null));
         bind(this,cmd,KeyEvent.VK_N,()->start("@startuml\nstart\nstop\n@enduml\n"));
@@ -699,8 +700,41 @@ public final class Workbench extends JPanel {
             +"Sequence и Component: простые объявления и связи. См. меню «Создать».\n"
             +"Сохранить · .puml с позициями для ProPlantUML. Другие редакторы строят схему заново.\n"
             +"Экспорт · SVG сохраняет вид схемы. Для чистого текста выберите PlantUML без координат.",
-            "ProPlantUML 0.7.1 · Локальный редактор",JOptionPane.PLAIN_MESSAGE);
+            "ProPlantUML 0.8.0 · Локальный редактор",JOptionPane.PLAIN_MESSAGE);
     }
+    void commandsDialog(){
+        var menu=new CommandSearch();
+        menu.command("Уместить",board::fit);
+        menu.command("Фигуры",this::togglePalette);
+        menu.command("Стиль и уровни",()->panel(inspector));
+        menu.command("Код",this::toggleSource);
+        menu.command("Найти в коде",this::find);
+        menu.command("Мини-карта",this::map);
+        menu.command("Привязка к сетке",this::grid);
+        menu.command("Сменить тему",this::toggleTheme);
+        menu.command("Синтаксис",()->showGuide(SyntaxGuide.QUICK));
+        menu.command("Открыть",this::open);
+        menu.command("Сохранить",()->save(false,null));
+        menu.command("Сохранить как…",()->save(true,null));
+        if(workspace!=null){
+            menu.command("Новая страница",()->workspace.addPage(null));
+            for(var page:workspace.pages())
+                menu.add(Language.tr("Вкладка")+" · "+workspace.tabs.caption(page),()->workspace.selectPage(page));
+        }
+        long base=revision;
+        if(board.ready)for(var layer:board.scene.selectable()){
+            int row=layer.key().row();
+            menu.add((row+1)+"   "+layer.title(),()->{
+                if(base==revision&&board.ready){
+                    jump(row);
+                    board.focusLayer(layer);
+                    board.ops.pick(layer.node(),false);
+                }
+            });
+        }
+        menu.show(this,theme);
+    }
+
     private void find(){
         if(!left.isVisible())toggleSource();
         String s=JOptionPane.showInputDialog(this,Language.tr("Найти в коде"),search);
@@ -720,6 +754,7 @@ public final class Workbench extends JPanel {
     }
     private boolean dirty(){return !text.equals(saved);}
     private void load(Path p,Document doc){
+        if(workspace!=null)workspace.tabs.resetAlias(this);
         forgetRecovery();backup.stop();copies=null;history.clear();path=p;format=doc;saved=doc.text();text=saved;
         order.setSelected(false);updateOrder();board.reorder=false;
         pending(true);review.type.setSelectedItem(Review.Type.AUTO);code.update(text,0);title();parse();

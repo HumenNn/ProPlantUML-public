@@ -496,6 +496,19 @@ public final class WindowChecks {
             if(!SwingUtilities.isDescendingFrom(space.current().historyBar(),space)||
                     SwingUtilities.isDescendingFrom(last.historyBar(),space))
                 throw new AssertionError("History controls must switch with the active page");
+            var keep=space.current();
+            space.pin(keep);
+            var second=space.pages().getLast();
+            space.move(second,0);
+            if(space.pageIndex(keep)!=0||space.pageIndex(second)!=1)
+                throw new AssertionError("Pinned tabs must stay first");
+            space.closeOthers(second);
+            if(!space.pages().equals(java.util.List.of(keep,second))||space.current()!=second)
+                throw new AssertionError("Close others must retain pinned tabs and the target");
+            space.pin(keep);
+            space.move(second,0);
+            if(space.pageIndex(second)!=0||space.pinned(keep))
+                throw new AssertionError("Unpinned tab cannot be moved");
         }finally{for(var page:space.pages())page.shutdown();}
     }
 

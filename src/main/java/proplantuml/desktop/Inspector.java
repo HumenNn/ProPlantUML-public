@@ -8,6 +8,7 @@ import javax.swing.border.*;
 import proplantuml.activity.Appearance;
 import proplantuml.activity.Appearance.Dash;
 import proplantuml.activity.Changes;
+import proplantuml.activity.Model;
 import proplantuml.layout.Scene;
 import proplantuml.layout.Scene.Layer;
 
@@ -112,10 +113,68 @@ final class Inspector extends JPanel {
         String[] result=new String[end-start+2];result[0]="Авто";
         for(int i=start;i<=end;i++)result[i-start+1]=""+i;return result;
     }
+    private void dimensions(Layer layer,boolean position){
+        var box=layer.box();
+        var node=box.node();
+        var geometry=board.ops.geo(node);
+        var first=new JTextField(Long.toString(Math.round(position?box.x():box.w())));
+        var second=new JTextField(Long.toString(Math.round(position?box.y():box.h())));
+        first.getAccessibleContext().setAccessibleName(position?"X":"W");
+        second.getAccessibleContext().setAccessibleName(position?"Y":"H");
+        var form=grid(3);
+        for(var field:new JTextField[]{first,second}){
+            field.setBackground(theme.paper);
+            field.setForeground(theme.ink);
+            field.setCaretColor(theme.accent);
+            form.add(field);
+        }
+        var apply=button("Применить",()->{
+            if(!current(layer))return;
+            try{
+                int a=Integer.parseInt(first.getText().strip());
+                int b=Integer.parseInt(second.getText().strip());
+                var changes=new Changes(board.scene.model());
+                if(position){
+                    tools.insert(changes.positions(Map.of(node,new Model.Pin(a,b))));
+                }else{
+                    if(a<20||a>4000||b<20||b>4000)throw new NumberFormatException();
+                    boolean swap=geometry.number("turn")%2!=0;
+                    var size=geometry.with("w",String.valueOf(swap?b:a)).with("h",String.valueOf(swap?a:b));
+                    tools.insert(changes.geometry(Map.of(node,size)));
+                }
+            }catch(NumberFormatException ex){
+                tools.note(Language.tr("Проверьте числа")+(position?" · −100000…100000":" · 20…4000"));
+            }catch(IllegalArgumentException ex){tools.note(ex.getMessage());}
+        });
+        form.add(apply);
+        for(var field:new JTextField[]{first,second})field.addActionListener(e->apply.doClick(0));
+        if(position&&geometry.number("lock")==1)
+            for(var component:form.getComponents())component.setEnabled(false);
+        row(label(Language.tr(position?"Центр фигуры":"Размер фигуры")+(position?" · X, Y":" · W, H"),true),24);
+        row(form,30);
+    }
+
     private void controls(Layer l,int index,int count){
         var a=l.style();
         var title=label(l.title(),true);title.setOpaque(true);title.setBackground(theme.paper);
         title.setBorder(new EmptyBorder(0,7,0,7));row(title,30);
+        if(l.box()!=null&&l.node().kind()==Model.Kind.COMPONENT){
+            dimensions(l,true);
+            dimensions(l,false);
+            var geometry=board.ops.geo(l.node());
+            var actions=grid(2);
+            boolean locked=geometry.number("lock")==1;
+            actions.add(button(locked?"Разблокировать":"Закрепить положение",()->{
+                if(current(l))tools.insert(new Changes(board.scene.model()).geometry(
+                        Map.of(l.node(),geometry.with("lock",locked?"":"1"))));
+            }));
+            actions.add(button("↻ "+geometry.number("turn")*90+"°  +90°",()->{
+                int turn=(geometry.number("turn")+1)%4;
+                if(current(l))tools.insert(new Changes(board.scene.model()).geometry(
+                        Map.of(l.node(),geometry.with("turn",String.valueOf(turn)))));
+            }));
+            row(actions,32);
+        }
         colors(l.edge()==null?"Заливка":"Фон подписи",a.fill(),PASTEL,
                 c->change(l,new Appearance(c,a.stroke(),a.text(),a.size(),a.width(),a.dash(),a.z())));
         colors("Линия",a.stroke(),INK,c->change(l,new Appearance(a.fill(),c,a.text(),a.size(),a.width(),a.dash(),a.z())));

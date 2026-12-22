@@ -11,6 +11,23 @@ final class Language {
     private static final Map<String,String> words=new HashMap<>();
     static {
         for(String line:"""
+            Поиск команд и объектов…¦Search commands and objects…
+            Вкладка¦Tab
+            Сменить тему¦Switch theme
+            ↑ ↓  Выбор     Enter  Выполнить     Esc  Закрыть¦↑ ↓  Select     Enter  Run     Esc  Close
+            Открепить¦Unpin
+            Закрепить¦Pin
+            Название вкладки…¦Tab name…
+            Имя только для вкладки. Очистите для сброса.¦Tab title only. Clear to reset.
+            До 80 символов в одну строку¦Up to 80 characters on one line
+            Переместить влево¦Move left
+            Переместить вправо¦Move right
+            Закрыть остальные незакреплённые¦Close other unpinned tabs
+            Перетащите блок на стрелку, чтобы изменить порядок шагов¦Drag a block onto an arrow to reorder steps
+            Центр фигуры¦Shape center
+            Размер фигуры¦Shape size
+            Применить¦Apply
+            Проверьте числа¦Check the numeric values
             Открыть справочник…¦Open directory…
             Сохранить справочник как…¦Save directory as…
             Связанные диаграммы…¦Linked diagrams…

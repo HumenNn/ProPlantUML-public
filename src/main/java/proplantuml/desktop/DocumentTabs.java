@@ -1,6 +1,7 @@
 package proplantuml.desktop;
 
 import java.awt.*;
+import java.awt.event.*;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -23,9 +24,11 @@ final class DocumentTabs extends JPanel {
     private Workbench pendingReveal;
     private int extent;
 
-    DocumentTabs(Consumer<Workbench> select,Consumer<Workbench> close,Runnable add){
+    private final Workspace workspace;
+
+    DocumentTabs(Workspace workspace,Consumer<Workbench> select,Consumer<Workbench> close,Runnable add){
         super(new BorderLayout(3,0));
-        this.select=select;this.close=close;
+        this.workspace=workspace;this.select=select;this.close=close;
         setBorder(BorderFactory.createEmptyBorder(12,0,12,0));
         setOpaque(false);row.setOpaque(false);viewport.setOpaque(false);
         viewport.setScrollMode(JViewport.SIMPLE_SCROLL_MODE);
@@ -51,12 +54,24 @@ final class DocumentTabs extends JPanel {
         revalidate();
     }
 
+    void move(Workbench page,int index){
+        row.setComponentZOrder(entries.get(page),index);
+        reveal(page);
+    }
+
     void removePage(Workbench page){
         var removed=entries.remove(page);
         if(removed!=null)row.remove(removed);
         if(pendingReveal==page)pendingReveal=null;
         revalidate();repaint();
     }
+
+    void resetAlias(Workbench page){
+        Tab tab=entries.get(page);
+        if(tab!=null)tab.alias="";
+    }
+
+    String caption(Workbench page){return entries.get(page).title.getText();}
 
     void rename(Workbench page,String name){
         var tab=entries.get(page);
@@ -126,8 +141,65 @@ final class DocumentTabs extends JPanel {
         };
         private final JButton dismiss=new JButton("×");
 
+        private final Workbench page;
+        private String alias="";
+
+        private void item(JPopupMenu menu,String text,Runnable action){
+            var entry=new JMenuItem(Language.tr(text));
+            entry.addActionListener(event->action.run());
+            menu.add(entry);
+        }
+
+        private void popup(MouseEvent event){
+            var menu=new JPopupMenu();
+            item(menu,workspace.pinned(page)?"Открепить":"Закрепить",()->workspace.pin(page));
+            item(menu,"Название вкладки…",()->{
+                String input=JOptionPane.showInputDialog(this,
+                        Language.tr("Имя только для вкладки. Очистите для сброса."),alias);
+                if(input==null)return;
+                String value=input.strip();
+                if(value.length()>80||value.codePoints().anyMatch(Character::isISOControl)){
+                    JOptionPane.showMessageDialog(this,Language.tr("До 80 символов в одну строку"));
+                    return;
+                }
+                alias=value;
+                DocumentTabs.this.rename(page,page.name());
+            });
+            item(menu,"Переместить влево",()->workspace.move(page,workspace.pageIndex(page)-1));
+            item(menu,"Переместить вправо",()->workspace.move(page,workspace.pageIndex(page)+1));
+            menu.addSeparator();
+            item(menu,"Закрыть остальные незакреплённые",()->workspace.closeOthers(page));
+            item(menu,"Закрыть вкладку",()->close.accept(page));
+            menu.show(title,event.getX(),event.getY());
+        }
+
         Tab(Workbench page){
             super(new BorderLayout());
+            this.page=page;
+            var mouse=new MouseAdapter(){
+                private Point start;
+                @Override public void mousePressed(MouseEvent e){
+                    start=SwingUtilities.isLeftMouseButton(e)?e.getPoint():null;
+                    if(e.isPopupTrigger())popup(e);
+                }
+                @Override public void mouseReleased(MouseEvent e){
+                    if(e.isPopupTrigger())popup(e);
+                    else if(SwingUtilities.isMiddleMouseButton(e))close.accept(page);
+                    else if(start!=null&&start.distance(e.getPoint())>6){
+                        Point point=SwingUtilities.convertPoint(title,e.getPoint(),row);
+                        if(point.y>=0&&point.y<row.getHeight()){
+                            int index=0;
+                            for(Component c:row.getComponents()){
+                                if(c!=Tab.this&&c!=newPage&&point.x>c.getX()+c.getWidth()/2)index++;
+                            }
+                            workspace.move(page,index);
+                            select.accept(page);
+                        }
+                    }
+                    start=null;
+                }
+            };
+            title.addMouseListener(mouse);
             title.putClientProperty("html.disable",true);
             title.setFont(new Font(Font.SANS_SERIF,Font.PLAIN,13));
             title.setHorizontalAlignment(SwingConstants.LEFT);
@@ -150,7 +222,8 @@ final class DocumentTabs extends JPanel {
         }
 
         void rename(String name){
-            title.setText(name);
+            String caption=alias.isEmpty()?name:(name.startsWith("●  ")?"●  ":"")+alias;
+            title.setText((workspace.pinned(page)?"◆  ":"")+caption);
             title.setToolTipText(BasicHTML.isHTMLString(name)?" "+name:name);
             describe(dismiss,Language.tr("Закрыть вкладку")+" — "+name);
         }
