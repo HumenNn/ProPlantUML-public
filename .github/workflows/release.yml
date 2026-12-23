@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Source version
+        description: "main publishes a new release. Older versions only rebuild archives."
         type: choice
         default: main
         options: [main, '0.8.0', '0.9.0', '0.10.0']
@@ -95,5 +95,11 @@ jobs:
             done
           done
           sha256sum "${files[@]}" > SHA256SUMS.txt
+          if [[ "$SOURCE_SHA" != "$GITHUB_SHA" ]]; then
+            echo "Rebuilt v$version from $SOURCE_SHA. Download the package artifacts above." >> "$GITHUB_STEP_SUMMARY"
+            sha256sum --check SHA256SUMS.txt
+            cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
             --title "ProPlantUML $version" --notes-file ../RELEASE.md "${files[@]}" SHA256SUMS.txt
