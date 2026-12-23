@@ -1,6 +1,12 @@
 name: ProPlantUML desktop release
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: Source version
+        type: choice
+        default: main
+        options: [main, '0.8.0', '0.9.0', '0.10.0']
 
 permissions:
   contents: read
@@ -8,6 +14,13 @@ permissions:
 concurrency:
   group: desktop-release
   cancel-in-progress: false
+
+env:
+  SOURCE_SHA: >-
+    ${{ inputs.version == '0.8.0' && '0d5585584e2ff0125ba96020b94b269d964d9ca2' ||
+       inputs.version == '0.9.0' && '92430893a6398b296bb7e574bfcf1b2ee9866448' ||
+       inputs.version == '0.10.0' && '9a4b03dc7708b856deebf1561a79ae2914f950a6' ||
+       github.sha }}
 
 jobs:
   package:
@@ -17,7 +30,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-26, platform: macOS, arch: arm64 }
+          - { os: macos-15, platform: macOS, arch: arm64 }
           - { os: macos-15-intel, platform: macOS, arch: x64 }
           - { os: windows-11-arm, platform: Windows, arch: arm64 }
           - { os: windows-2025, platform: Windows, arch: x64 }
@@ -25,6 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
@@ -55,6 +69,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -67,6 +82,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
           version=$(cat VERSION)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           cd packages
@@ -79,5 +95,5 @@ jobs:
             done
           done
           sha256sum "${files[@]}" > SHA256SUMS.txt
-          gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
             --title "ProPlantUML $version" --notes-file ../RELEASE.md "${files[@]}" SHA256SUMS.txt
