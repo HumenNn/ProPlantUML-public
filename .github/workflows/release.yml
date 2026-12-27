@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "main publishes a new release. Older versions only rebuild archives."
+        description: "main builds candidate artifacts. Older versions rebuild archives."
         type: choice
         default: main
         options: [main, '0.8.0', '0.9.0', '0.10.0']
@@ -60,12 +60,10 @@ jobs:
           retention-days: 5
           compression-level: 0
 
-  release:
+  verify:
     needs: package
     runs-on: ubuntu-latest
     timeout-minutes: 8
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -76,10 +74,8 @@ jobs:
           pattern: package-*
           merge-multiple: true
           path: packages
-      - name: Verify ZIP archives and publish the version once
+      - name: Verify four versioned ZIP archives
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
@@ -101,5 +97,5 @@ jobs:
             cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
-            --title "ProPlantUML $version" --notes-file ../RELEASE.md "${files[@]}" SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"

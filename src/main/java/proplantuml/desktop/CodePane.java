@@ -10,7 +10,7 @@ import java.util.regex.*;
 import static proplantuml.desktop.Painter.*;
 
 final class CodePane extends JTextPane {
-    interface Change { void accept(String value,int before,int after); }
+    interface Change { void accept(String value,int before,int after,Source.Edit edit); }
     private final Change listener;
     private static final Pattern TOKENS=Pattern.compile("(?m)^\\h*(?:'.*|/\\x27.*?\\x27/)|@(?:startuml|enduml)|\\b(?:if|then|else|endif|start|stop|while|is|endwhile|fork|again|end|participant|actor|database|queue|as|class|abstract|rectangle|interface|enum|package|component|usecase|object|node|cloud|note|allowmixing|artifact|boundary|control|entity|collections)\\b|--?>|\\.\\.>|[:;]");
     private Theme theme=Theme.LIGHT;
@@ -55,8 +55,10 @@ final class CodePane extends JTextPane {
                     }
                 }
                 int caret=getCaretPosition();
+                String expected=internal?"":f.getDocument().getText(off,len);
                 f.replace(off,len,value,normal);
-                if(!internal)listener.accept(content(),caret,off+value.length());
+                if(!internal)listener.accept(content(),caret,off+value.length(),
+                        new Source.Edit(new Source.Span(off,off+len),expected,value));
                 gutter.repaint();
             }
         });

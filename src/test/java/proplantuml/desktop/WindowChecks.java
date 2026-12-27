@@ -245,7 +245,43 @@ public final class WindowChecks {
             throw new AssertionError("Tab strip and selection must follow the theme");
     }
 
+    private static void verifyResourceDrop() throws Exception {
+        String before=proplantuml.storage.FilesLocal.open(java.nio.file.Path.of("examples/activity-resource-before.puml")).text();
+        String expected=proplantuml.storage.FilesLocal.open(java.nio.file.Path.of("examples/activity-resource-strict.puml")).text();
+        final Workbench[] tab=new Workbench[1];
+        SwingUtilities.invokeAndWait(()->{
+            tab[0]=new Workbench(null);
+            tab[0].page(before);
+            var strict=PaletteChecks.find(tab[0],JCheckBox.class,"strict-plantuml");
+            strict.doClick(0);
+        });
+        try{
+            await(()->tab[0].canvas().ready);
+            SwingUtilities.invokeAndWait(()->{
+                Board view=tab[0].canvas();
+                view.setSize(960,640);
+                view.fit();
+                var slot=view.scene.edges().stream().filter(e->e.slot()!=null && e.slot().row()==3).findFirst().orElseThrow();
+                var handle=slot.handle();
+                var origin=view.at(new Point(0,0));
+                var extent=view.at(new Point(1000,1000));
+                int x=(int)Math.round(1000*(handle.x()-origin.x())/(extent.x()-origin.x()));
+                int y=(int)Math.round(1000*(handle.y()-origin.y())/(extent.y()-origin.y()));
+                view.begin(Stencil.POD);
+                view.drop(new Point(x,y));
+            });
+            await(()->tab[0].canvas().ready && tab[0].canvas().scene.model().source().text().equals(expected));
+            SwingUtilities.invokeAndWait(()->PaletteChecks.find(tab[0],JButton.class,"↶").doClick(0));
+            await(()->tab[0].canvas().ready && tab[0].canvas().scene.model().source().text().equals(before));
+        }finally{SwingUtilities.invokeAndWait(()->tab[0].shutdown());}
+        System.out.println("OK: strict Pod drop and Undo through desktop controllers");
+    }
+
     public static void main(String[] args)throws Exception{
+        EngineChecks.run();
+        ConnectionChecks.run();
+        PresentationChecks.run();
+        verifyResourceDrop();
         InteractionChecks.run();ReviewChecks.run();workspaceChecks();
         SwingUtilities.invokeAndWait(WindowChecks::verifyTabControls);
         SwingUtilities.invokeAndWait(WindowChecks::verifyGuides);

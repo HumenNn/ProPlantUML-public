@@ -474,6 +474,12 @@ public enum Stencil {
              SOCKET,PLUG,LOLLIPOP,HOURGLASS,FACE,CHAIN,CURVED,DOUBLE,PLUS_MARK,MINUS_MARK -> true;
         default -> false;
     };}
+    public boolean activityResource(){
+        return switch(this){
+            case POD,SERVICE,INGRESS,DEPLOYMENT -> true;
+            default -> false;
+        };
+    }
     public boolean frame(){return switch(glyph){case FRAME,SWIM,HSWIM,DASH_FRAME,FRAGMENT -> true;default -> false;};}
     public boolean wire(){return glyph==WIRE;}
     public String key(){return name().toLowerCase(Locale.ROOT);}

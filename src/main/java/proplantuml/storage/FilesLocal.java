@@ -65,6 +65,10 @@ public final class FilesLocal {
         catch(NoSuchAlgorithmException e){throw new AssertionError(e);}
     }
     public static Document open(Path path) throws IOException {
+        return open(path,false);
+    }
+
+    static Document open(Path path,boolean projectEnvelope) throws IOException {
         byte[] bytes=read(path);
         String raw;
         try {raw=UTF.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();}
@@ -75,7 +79,7 @@ public final class FilesLocal {
         if(rest.contains("\r") || raw.contains("\r\n") && rest.contains("\n"))
             throw new IOException("Смешанные окончания строк. Сохраните копию с LF или CRLF.");
         String text=raw.replace("\r\n","\n");
-        if(!Source.fits(text,1,0,0))
+        if((!projectEnvelope || !DiagramFile.isProject(text) && !Pages.hasProjectEnvelope(text)) && !Source.fits(text,1,0,0))
             throw new IOException("Слишком много строк или слишком длинная строка. Лимиты — "
                     +Source.MAX_LINES+" строк по "+Source.MAX_COLUMN+" символов.");
         return new Document(text,raw.contains("\r\n")?"\r\n":"\n",bom,hash(bytes));

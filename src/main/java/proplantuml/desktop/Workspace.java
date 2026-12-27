@@ -120,7 +120,7 @@ public final class Workspace extends JPanel {
         header.setPreferredSize(new Dimension(1,58));
         var title=new JLabel("ProPlantUML");
         title.setFont(new Font(Font.SANS_SERIF,Font.BOLD,19));title.setForeground(Color.WHITE);
-        var version=new JLabel("v0.10.0");
+        var version=new JLabel("v0.11.0");
         version.setForeground(new Color(0x9EB9CC));
         brand.add(title);brand.add(version);brand.setOpaque(false);
         var brandCenter=new JPanel(new GridBagLayout());
@@ -168,6 +168,19 @@ public final class Workspace extends JPanel {
         if(texts.size()+pages.size()>LIMIT){JOptionPane.showMessageDialog(this,"Недостаточно вкладок. Закройте лишние страницы.");return;}
         texts.forEach(this::addPage);
     }
+    void openDiagrams(List<proplantuml.storage.DiagramFile.LanguageDocument> diagrams){
+        boolean reuse=diagrams.size()==LIMIT && pages.size()==1 && current().disposablePage();
+        if(diagrams.size()+pages.size()>LIMIT && !reuse){
+            JOptionPane.showMessageDialog(this,"Недостаточно вкладок. Закройте лишние страницы.");
+            return;
+        }
+        for(var diagram:diagrams){
+            if(!reuse)addPage(Workbench.DEMO);
+            current().restore(diagram);
+            reuse=false;
+        }
+    }
+
     public void recover(){
         var recovery=proplantuml.storage.Recovery.local();
         var pending=recovery.pending();
@@ -181,13 +194,18 @@ public final class Workspace extends JPanel {
             new String[]{Language.tr("Восстановить"),Language.tr("Позже"),Language.tr("Забыть пути")},Language.tr("Восстановить"));
         if(selected==2){pending.forEach(s->recovery.remove(s.key()));return;}
         if(selected!=0)return;
-        var failed=new ArrayList<String>();var texts=new ArrayList<String>();
+        var failed=new ArrayList<String>();
         for(var snapshot:pending){
-            try{texts.add(snapshot.read().text());}
-            catch(java.io.IOException|RuntimeException ex){failed.add(snapshot.path().getFileName().toString());}
+            try{
+                var restored=snapshot.readDiagram();
+                if(!current().disposablePage()){
+                    if(pages.size()>=LIMIT){failed.add(snapshot.path().getFileName().toString());continue;}
+                    addPage(Workbench.DEMO);
+                }
+                current().restore(restored);
+                recovery.remove(snapshot.key());
+            }catch(java.io.IOException|RuntimeException ex){failed.add(snapshot.path().getFileName().toString());}
         }
-        if(!texts.isEmpty())openPages(texts);
-        for(var snapshot:pending)if(!failed.contains(snapshot.path().getFileName().toString()))recovery.remove(snapshot.key());
         if(!failed.isEmpty())JOptionPane.showMessageDialog(this,"Недоступные или изменённые копии · "+failed.size());
     }
     private void library(){

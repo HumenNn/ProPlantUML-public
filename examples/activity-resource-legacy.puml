@@ -1,0 +1,9 @@
+@startuml
+start
+:Проверить запрос;
+' Комментарий к ответу
+:Вернуть ответ;
+stop
+' @proplantuml v1 draw rectangle "Pod" as Pod1 <<pod>>
+' @proplantuml v1 pos Pod1 520 230
+@enduml

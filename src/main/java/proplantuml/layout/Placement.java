@@ -5,6 +5,7 @@ import proplantuml.activity.*;
 import proplantuml.activity.Changes.*;
 import proplantuml.activity.Model.*;
 import proplantuml.layout.Scene.*;
+import proplantuml.engine.DocumentMode;
 import static proplantuml.activity.Stencil.*;
 
 /** Resolve a palette drop against one immutable scene. No Swing coordinates enter the model. */
@@ -21,15 +22,20 @@ public final class Placement {
         return s==ACTION || s==DECISION || s==LOOP || s==PARALLEL;
     }
     public static Target target(Scene scene,Stencil s,Pin pin,Node selected,double tolerance){
+        return target(scene,s,pin,selected,tolerance,DocumentMode.PROJECT);
+    }
+
+    public static Target target(Scene scene,Stencil s,Pin pin,Node selected,double tolerance,DocumentMode mode){
         var m=scene.model();
-        if(m.profile()==Profile.ACTIVITY && step(s)){
+        if(m.profile()==Profile.ACTIVITY && (step(s) || s.activityResource())){
             Edge closest=null;
             double distance=Double.MAX_VALUE;
             for(var e:scene.edges())if(e.slot()!=null){
                 double d=e.distance(pin.x(),pin.y());
                 if(d<distance){distance=d;closest=e;}
             }
-            if(closest!=null && (distance<=tolerance || s==PARALLEL || !scene.bands().isEmpty()))
+            if(closest!=null && (distance<=tolerance || mode==DocumentMode.PROJECT && step(s)
+                    && (s==PARALLEL || !scene.bands().isEmpty())))
                 return new Target(closest.slot(),null,null,false);
         }
         boolean seq=m.profile()==Profile.SEQUENCE && (participant(s) || s.wire() &&
@@ -45,8 +51,31 @@ public final class Placement {
         return new Target(null,from,to,seq);
     }
     public static Plan drop(Scene scene,Stencil s,Pin pin,Target target){
+        return drop(scene,s,pin,target,DocumentMode.PROJECT);
+    }
+
+    public static Plan insertResource(Scene scene,Stencil stencil,Slot slot,String label,DocumentMode mode){
+        if(!stencil.activityResource() || scene.model().profile()!=Profile.ACTIVITY || slot==null
+                || scene.edges().stream().noneMatch(edge->slot.equals(edge.slot()))){
+            throw new IllegalArgumentException("Выберите стрелку потока Activity");
+        }
+        String step=":"+Changes.field(label,";")+";";
+        if(mode==DocumentMode.PROJECT) step+=" <<"+stencil.key()+">>";
+        return new Changes(scene.model()).insert(slot,step);
+    }
+
+    public static boolean canDrop(Scene scene,Stencil stencil,Target target,DocumentMode mode){
+        if(mode==DocumentMode.PROJECT || target.sequence() || target.slot()!=null) return true;
+        return scene.model().profile()==Profile.COMPONENT
+                && (target.from()!=null || stencil==RECTANGLE || stencil==CLASS || stencil==COMPONENT);
+    }
+
+    public static Plan drop(Scene scene,Stencil s,Pin pin,Target target,DocumentMode mode){
         var m=scene.model();
         var changes=new Changes(m);
+        if(!canDrop(scene,s,target,mode)) throw new IllegalArgumentException("Выберите допустимую цель на схеме");
+        if(m.profile()==Profile.ACTIVITY && s.activityResource() && target.slot()!=null)
+            return insertResource(scene,s,target.slot(),s.title,mode);
         if(m.profile()==Profile.ACTIVITY && step(s)){
             String block=switch(s){
                 case ACTION -> ":Действие;";
@@ -85,13 +114,18 @@ public final class Placement {
         while(names.contains(stem+count))count++;
         String id=stem+count,label=s.title+(count==1 || s.symbolic()?"":" "+count);
         if(target.sequence()){
-            int row=m.roots().stream().filter(Node::endpoint).toList().getLast().line()+1;
-            for(Box b:scene.boxes())if(b.style()==Style.HEAD && b.x()>pin.x()){
+            int row=m.roots().stream().filter(n->n.endpoint() && !n.implicitParticipant())
+                    .mapToInt(Node::line).max().orElse(m.roots().getFirst().line()-1)+1;
+            for(Box b:scene.boxes())if(b.style()==Style.HEAD && !b.node().implicitParticipant() && b.x()>pin.x()){
                 row=m.attached(b.node().line());break;
             }
             return changes.insert(new Slot(row,"",false,""),(s==LIFELINE?"participant":s.syntax)+" \""+label+"\" as "+id);
         }
         int row=m.graph().stream().filter(Node::relation).mapToInt(Node::line).findFirst().orElse(m.endRow());
+        if(mode==DocumentMode.STRICT){
+            String declaration=s.syntax+" \""+label+"\" as "+id;
+            return changes.insert(new Slot(row,"",false,""),declaration);
+        }
         String code=prefix+s.declaration(label,id)+"\n' @proplantuml v1 pos "+id+" "+pin.x()+" "+pin.y();
         if(free && !m.mixed()){
             int first=m.lines().stream().filter(l->l.code().equals("@startuml")).findFirst().orElseThrow().index()+1;

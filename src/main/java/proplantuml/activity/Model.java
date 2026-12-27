@@ -33,7 +33,15 @@ public record Model(Source source, Profile profile, List<Line> lines, List<Node>
 
     /** 'middle' addresses else / fork again. A decision without else uses -1. */
     public record Node(Kind kind, int line, int last, int middle, String label, String a, String b,
-                       List<Node> left, List<Node> right) {
+                       List<Node> left, List<Node> right, Stencil activityResource, boolean implicitParticipant) {
+        public Node(Kind kind, int line, int last, int middle, String label, String a, String b,
+                    List<Node> left, List<Node> right, Stencil activityResource) {
+            this(kind,line,last,middle,label,a,b,left,right,activityResource,false);
+        }
+        public Node(Kind kind, int line, int last, int middle, String label, String a, String b,
+                    List<Node> left, List<Node> right) {
+            this(kind,line,last,middle,label,a,b,left,right,null);
+        }
         public Node {
             left = List.copyOf(left);
             right = List.copyOf(right);
@@ -80,6 +88,7 @@ public record Model(Source source, Profile profile, List<Line> lines, List<Node>
     public Optional<Node> at(int line) { return find(roots,line).or(()->find(extras,line)); }
     private static Optional<Node> find(List<Node> nodes,int row) {
         for (var n : nodes) {
+            if(n.implicitParticipant())continue;
             if (row==n.line || row==n.middle || row==n.last) return Optional.of(n);
             if (row>n.line && row<n.last)
                 return find(n.middle>=0 && row>n.middle ? n.right : n.left,row);

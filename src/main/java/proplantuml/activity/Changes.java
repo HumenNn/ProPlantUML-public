@@ -10,7 +10,8 @@ import static proplantuml.activity.Model.Kind.*;
 public final class Changes {
     private final Model model;
     private final Source source;
-    public Changes(Model model) { this.model=model; source=model.source(); }
+    private final AppearanceChanges appearance;
+    public Changes(Model model) { this.model=model; source=model.source(); appearance=new AppearanceChanges(model); }
 
     public record Slot(int row,String indent,boolean openElse,String description) {}
     public record Plan(Source base,List<Edit> edits,boolean geometry,int focus) {
@@ -35,6 +36,7 @@ public final class Changes {
     private static String tag(String s) { return s.isBlank()?"":" ("+field(s,"()")+")"; }
 
     public Plan rename(Node n,String value,String a,String b) {
+        require(!n.implicitParticipant(),"Для правки участника сначала объявите его в тексте");
         var line=model.line(n.line());
         String s=field(value,switch(n.kind()) {
             case IF,WHILE -> "()";
@@ -82,82 +84,12 @@ public final class Changes {
         return plan(n.line(),source.replace(pos,pos+n.label().length(),s));
     }
 
-    public Plan pin(Node node,Pin pin) {
-        List<Edit> edits=new ArrayList<>();
-        if(node.kind()==COMPONENT) {
-            int row=model.lines().stream().filter(l -> l.code().equals("@enduml")).findFirst().orElseThrow().index();
-            String v=pin==null?"":"' @proplantuml v1 pos "+node.a()+" "+pin.x()+" "+pin.y()+"\n";
-            Line prev=position(node);
-            edits.add(prev==null?source.replace(model.offset(row),model.offset(row),v):
-                    source.replace(prev.offset(),model.offset(prev.index()+1),v));
-        } else {
-            require(node.pinnedKind(),"Позиция вычисляется автоматически");
-            Line line=model.line(node.line());
-            edits.add(source.replace(line.start(),line.codeStart(),pin==null?"":pin.marker()));
-        }
-        return new Plan(source,edits,true,node.line());
-    }
-
-    private Line position(Node n) {
-        for(Line line:model.lines()) {
-            var match=Parser.POS.matcher(line.code());
-            if(match.matches() && match.group(1).equals(n.a()))return line;
-        }
-        return null;
-    }
-
-    /** All affected layers are changed in a single undo step, without moving source statements. */
-    public Plan decorate(Map<Appearance.Key,Appearance> changes,int focus){
-        var rows=new TreeMap<Integer,EnumMap<Appearance.Part,Appearance>>();
-        changes.forEach((key,value)->rows.computeIfAbsent(key.row(),i->{
-            var fields=new EnumMap<Appearance.Part,Appearance>(Appearance.Part.class);
-            fields.putAll(model.line(i).decoration().styles());return fields;
-        }).put(key.part(),value));
-        var edits=new ArrayList<Edit>();
-        rows.forEach((row,styles)->{
-            Line line=model.line(row);
-            var markers=new StringBuilder();
-            styles.forEach((part,style)->markers.append(style.marker(part)));
-            if(!source.text().substring(line.styleStart(),line.start()).equals(markers.toString()))
-                edits.add(source.replace(line.styleStart(),line.start(),markers.toString()));
-        });
-        return new Plan(source,edits,false,focus);
-    }
-
-    public Plan geometry(Map<Node,Geometry> values){
-        var edits=new ArrayList<Edit>();
-        values.forEach((n,g)->{
-            var l=model.line(n.line());
-            edits.add(source.replace(l.styleStart()-l.geom().length(),l.styleStart(),g.marker()));
-        });
-        return new Plan(source,edits,true,values.keySet().iterator().next().line());
-    }
-    public Plan positions(Map<Node,Pin> pins){
-        var edits=new ArrayList<Edit>();
-        var extra=new StringBuilder();
-        int end=model.offset(model.endRow());
-        for(var entry:pins.entrySet()){
-            Node n=entry.getKey();
-            require(model.line(n.line()).geom().number("lock")==0,"Положение заблокировано");
-            for(var edit:pin(n,entry.getValue()).edits()){
-                if(edit.at().start()==end)extra.append(edit.replacement());
-                else edits.add(edit);
-            }
-        }
-        if(!extra.isEmpty())edits.add(source.replace(end,end,extra.toString()));
-        return new Plan(source,edits,true,pins.keySet().iterator().next().line());
-    }
-    public Plan clear(){return clear(false);}
-    public Plan clear(boolean includeLocked) {
-        var locked=new HashSet<String>();
-        for(Node n:model.graph())if(n.endpoint()&&model.line(n.line()).geom().number("lock")==1)locked.add(n.a());
-        var edits=new ArrayList<Edit>();
-        for(Line l:model.lines()) {
-            if(l.pin()!=null) edits.add(source.replace(l.start(),l.codeStart(),""));
-            var pos=Parser.POS.matcher(l.code());if(pos.matches()&&(includeLocked||!locked.contains(pos.group(1)))) edits.add(source.replace(l.offset(),model.offset(l.index()+1),""));
-        }
-        return new Plan(source,edits,true,-1);
-    }
+    public Plan pin(Node node,Pin pin){return appearance.pin(node,pin);}
+    public Plan decorate(Map<Appearance.Key,Appearance> styles,int focus){return appearance.decorate(styles,focus);}
+    public Plan geometry(Map<Node,Geometry> values){return appearance.geometry(values);}
+    public Plan positions(Map<Node,Pin> pins){return appearance.positions(pins);}
+    public Plan clear(){return appearance.clear();}
+    public Plan clear(boolean includeLocked){return appearance.clear(includeLocked);}
 
     private String prefix(Slot slot) {
         if(!slot.openElse())return "";
@@ -218,7 +150,7 @@ public final class Changes {
         if(n.endpoint()) {
             for(Node other:n.kind()==COMPONENT?model.graph():model.roots()) if(other.relation()&&(other.a().equals(n.a())||other.b().equals(n.a())))
                 edits.add(source.replace(model.offset(other.line()),model.offset(other.line()+1),""));
-            Line pin=position(n);
+            Line pin=appearance.position(n);
             if(pin!=null) edits.add(source.replace(pin.offset(),model.offset(pin.index()+1),""));
         }
         StringBuilder value=new StringBuilder();

@@ -41,10 +41,12 @@ final class Board extends JComponent {
                 !hidden.contains(n.a())&&(!n.relation()||!hidden.contains(n.b()));
         }).toList();
         folded=new Scene(scene.model(),layers.stream().map(Layer::box).filter(java.util.Objects::nonNull).toList(),
-            layers.stream().map(Layer::edge).filter(java.util.Objects::nonNull).toList(),scene.bounds(),scene.overlap(),scene.bands(),layers);
+            layers.stream().map(Layer::edge).filter(java.util.Objects::nonNull).toList(),scene.bounds(),scene.overlap(),scene.bands(),layers,
+                scene.associations().stream().filter(a->!hidden.contains(a.from().a())&&!hidden.contains(a.to().a())).toList());
         ops.ids.clear();focusLayer(null);viewChanged();actions.note("Группа свёрнута до первой фигуры. Щёлкните на холсте, чтобы развернуть.");
     }
-    private boolean marquee,resize;
+    private enum Gesture { IDLE, PLACE, PAN, MARQUEE, MOVE, RESIZE, ORDER, CONNECT, BEND }
+    private Gesture gesture=Gesture.IDLE;
     private Node connecting,bending;
     private int waypoint;
     private boolean replacePoint;
@@ -65,7 +67,7 @@ final class Board extends JComponent {
                 waypoint=i;replacePoint=true;break;
             }
         }
-        anchor=last=p;bending=n;
+        anchor=last=p;bending=n;gesture=Gesture.BEND;
     }
     private Rectangle2D area(Point a,Point b){
         Rectangle2D r=new Rectangle2D.Double();r.setFrameFromDiagonal(worldX(a.x),worldY(a.y),worldX(b.x),worldY(b.y));return r;
@@ -85,8 +87,9 @@ final class Board extends JComponent {
     private Box dragging;
     private Node rowDrag;
     private Edge hover;
-    boolean ready;private boolean pan,space,fit=true;
+    boolean ready;private boolean space,fit=true;
     Theme theme=Theme.LIGHT;
+    proplantuml.engine.DocumentMode documentMode=proplantuml.engine.DocumentMode.PROJECT;
     Scene scene;
     Node selection;
     boolean reorder,styling;
@@ -108,7 +111,7 @@ final class Board extends JComponent {
         cancel();
         folded=null;
         if(!ready){actions.note("Сначала исправьте исходный текст");return;}
-        requestFocusInWindow();placing=s;
+        requestFocusInWindow();placing=s;gesture=Gesture.PLACE;
         firePropertyChange("placing",null,s);
         actions.note(s.title+" · выберите место на схеме · Esc для отмены");
         updateReturnButton();
@@ -118,7 +121,11 @@ final class Board extends JComponent {
         if(!ready || placing==null)return;
         ghost=null;target=null;
         if(contains(p))try{
-            target=Placement.target(scene,placing,at(p),selection,15/zoom);ghost=p;
+            target=Placement.target(scene,placing,at(p),selection,15/zoom,documentMode);
+            if(!Placement.canDrop(scene,placing,target,documentMode)){
+                actions.note(Language.tr("Выберите допустимую цель на схеме"));repaint();return;
+            }
+            ghost=p;
             String detail=target.from()!=null?target.from().a()+" → "+target.to().a():
                     target.slot()!=null?target.slot().description():target.sequence()?"Вставить по порядку":
                     placing.wire()?"Отдельная линия · для связи нужны две фигуры":"Отпустите на холсте";
@@ -131,7 +138,7 @@ final class Board extends JComponent {
         preview(p);
         if(!ready || ghost==null){cancel();return;}
         try{
-            var plan=Placement.drop(scene,placing,at(p),target);
+            var plan=Placement.drop(scene,placing,at(p),target,documentMode);
             if(!target.sequence() && target.slot()==null)fit=false;
             cancel();actions.insert(plan);
         }catch(IllegalArgumentException ex){cancel();actions.note(ex.getMessage());}
@@ -194,7 +201,8 @@ final class Board extends JComponent {
             var old=placing;placing=null;target=null;ghost=null;
             firePropertyChange("placing",old,null);actions.note("Готово");
         }
-        connectorBox=null;marquee=resize=false;connecting=bending=null;dragging=null;anchor=null;last=null;rowDrag=null;pan=false;hover=null;
+        gesture=Gesture.IDLE;connectorBox=null;connecting=bending=null;
+        dragging=null;anchor=null;last=null;rowDrag=null;hover=null;
         viewChanged();
     }
     void pending(String text,boolean reset){
@@ -321,24 +329,7 @@ final class Board extends JComponent {
     private double worldX(int x){return (x-ox)/zoom;}
     private double worldY(int y){return (y-oy)/zoom;}
     private Layer hit(Point p,boolean boxes,boolean edges){
-        if(scene==null)return null;
-        double x=worldX(p.x),y=worldY(p.y);
-        for(Layer layer:scene.layers().reversed()){
-            Box b=layer.box();
-            if(b!=null){
-                if(!boxes || b.auxiliary() || !b.rect().contains(x,y))continue;
-                if(b.style()==Style.DECISION && Math.abs(x-b.x())/b.w()+Math.abs(y-b.y())/b.h()>.51)continue;
-                if(b.frame() && x>b.left()+8 && x<b.left()+b.w()-8 && y>b.top()+(b.style()==Style.FRAGMENT||b.style()==Style.OPERAND?28:b.h()*.16) && y<b.bottom()-8)continue;
-                return layer;
-            }
-            if(!edges)continue;
-            Edge e=layer.edge();
-            double scale=layer.style().scale();
-            if(!e.label().isEmpty() && Math.abs(x-e.caption().x())<Layout.width(e.label())*scale/2+8
-                    && Math.abs(y-e.caption().y())<12*scale)return layer;
-            if(e.distance(x,y)<Math.max(layer.style().width()/2.0,8/zoom))return layer;
-        }
-        return null;
+        return proplantuml.layout.HitTesting.at(visibleScene(),worldX(p.x),worldY(p.y),zoom,boxes,edges);
     }
     private Box hitBox(Point p){var l=hit(p,true,false);return l==null?null:l.box();}
     private Edge hitEdge(Point p){var l=hit(p,false,true);return l==null?null:l.edge();}
@@ -408,7 +399,7 @@ final class Board extends JComponent {
             }
             var layer=hit(e.getPoint(),true,true);
             var b=layer==null?null:layer.box();
-            connectorBox=b!=null&&b.node().endpoint()&&b.h()*zoom>=32?b:null;
+            connectorBox=b!=null&&!b.auxiliary()&&Connections.canStart(b.node())&&b.h()*zoom>=24?b:null;
             hover=layer==null?null:layer.edge();
             setCursor(Cursor.getPredefinedCursor(b!=null||hover!=null?Cursor.HAND_CURSOR:Cursor.DEFAULT_CURSOR));
             repaint();
@@ -430,31 +421,32 @@ final class Board extends JComponent {
             if(ready&&!right&&!space&&SwingUtilities.isLeftMouseButton(e)){
                 if(overConnector(p)){
                     anchor=last=p;
-                    connecting=connectorBox.node();
+                    connecting=connectorBox.node();gesture=Gesture.CONNECT;
                     connectorBox=null;
                     return;
                 }
-                if(b==null&&edge==null&&e.isShiftDown()){anchor=last=p;marquee=true;return;}
-                if(b!=null&&b.node().endpoint()&&e.isAltDown()){anchor=last=p;connecting=b.node();return;}
+                if(b==null&&edge==null&&e.isShiftDown()){anchor=last=p;gesture=Gesture.MARQUEE;return;}
+                if(b!=null&&!b.auxiliary()&&Connections.canStart(b.node())&&e.isAltDown()){anchor=last=p;connecting=b.node();gesture=Gesture.CONNECT;return;}
                 if(edge!=null&&edge.relation()!=null&&edge.relation().kind()==Kind.LINK&&e.isAltDown()){
                     startBend(edge,p);return;
                 }
                 if(b==null&&edge==null)ops.ids.clear();
             }
             if(!right && (space||SwingUtilities.isMiddleMouseButton(e)||b==null&&edge==null)){
-                anchor=p;startX=ox;startY=oy;pan=true;return;
+                anchor=p;startX=ox;startY=oy;gesture=Gesture.PAN;return;
             }
             if(!ready)return;
             Node n=b==null?(edge==null?null:edge.relation()):b.node();
             Slot slot=edge==null?null:edge.slot();
             boolean multi=e.isControlDown()||e.isMetaDown();
+            boolean resizeHandle=false;
             if(n!=null&&n.kind()==Kind.COMPONENT){
                 if(multi||!ops.ids.contains(n.a()))ops.pick(n,multi);
-                if(!right&&Math.abs(worldX(p.x)-b.left()-b.w())*zoom<11&&Math.abs(worldY(p.y)-b.bottom())*zoom<11)resize=true;
+                if(!right&&Math.abs(worldX(p.x)-b.left()-b.w())*zoom<11&&Math.abs(worldY(p.y)-b.bottom())*zoom<11)resizeHandle=true;
             }else ops.ids.clear();
             focusLayer(layer);
             if(n!=null)actions.select(n);
-            if(multi&&!right){resize=false;return;}
+            if(multi&&!right)return;
             if(right){actions.menu(n,slot,p.x,p.y);return;}
             if(n==null){
                 if(!styling && slot!=null)actions.menu(null,slot,p.x,p.y);
@@ -462,29 +454,55 @@ final class Board extends JComponent {
             }
             if(e.getClickCount()>1){actions.edit(n);return;}
             if(n.kind()==Kind.START||n.kind()==Kind.STOP)return;
+            boolean strictFlow=documentMode==proplantuml.engine.DocumentMode.STRICT && scene.model().profile()==Profile.ACTIVITY;
+            if((reorder || strictFlow || e.isShiftDown()) && !n.endpoint() && !n.relation()
+                    || n.kind()==Kind.PARTICIPANT || n.kind()==Kind.MESSAGE){
+                gesture=Gesture.ORDER;rowDrag=n;
+            }else if(n.pinnedKind()||n.kind()==Kind.COMPONENT){
+                if(documentMode==proplantuml.engine.DocumentMode.STRICT){
+                    actions.note("Строгий PlantUML рассчитывает расположение автоматически");
+                    return;
+                }
+                gesture=resizeHandle?Gesture.RESIZE:Gesture.MOVE;dragging=b;
+            }else return;
             anchor=last=p;
-            if((reorder || e.isShiftDown()) && !n.endpoint() && !n.relation() || n.kind()==Kind.PARTICIPANT || n.kind()==Kind.MESSAGE)rowDrag=n;
-            else if(n.pinnedKind()||n.kind()==Kind.COMPONENT)dragging=b;
         }
         public void mouseDragged(MouseEvent e){
-            if(anchor==null)return;
+            if(gesture==Gesture.IDLE || gesture==Gesture.PLACE || anchor==null)return;
             last=e.getPoint();
-            if(pan){
+            if(gesture==Gesture.PAN){
                 fit=false;ox=startX+last.x-anchor.x;oy=startY+last.y-anchor.y;
                 viewChanged();
             }else{
                 if(rowDrag!=null)hover=hitEdge(last);
+                if(connecting!=null){
+                    Box destination=hitBox(last);
+                    if(destination!=null && !destination.auxiliary()){
+                        try{
+                            if(ops.canAssociate(connecting,destination.node())){
+                                actions.note("Создать ассоциацию или встроить ресурс в поток");
+                                repaint();return;
+                            }
+                            var connection=Connections.plan(scene,connecting,destination.node(),documentMode);
+                            actions.note(switch(connection.intent()){
+                                case RELATE -> "Создать связь";
+                                case REORDER -> "Изменить порядок выполнения";
+                                case CONVERT -> "Встроить ресурс в поток";
+                            });
+                        }catch(IllegalArgumentException ex){actions.note(ex.getMessage());}
+                    }
+                }
                 repaint();
             }
         }
         public void mouseReleased(MouseEvent e){
-            if(anchor==null)return;
+            if(gesture==Gesture.IDLE || gesture==Gesture.PLACE || anchor==null)return;
             Box b=dragging;
             Node from=rowDrag;
             double dx=e.getX()-anchor.x,dy=e.getY()-anchor.y;
-            boolean moved=ready&&!pan&&Math.hypot(dx,dy)>4;
-            boolean sizing=resize;
-            if(marquee){
+            boolean moved=ready&&gesture!=Gesture.PAN&&Math.hypot(dx,dy)>4;
+            boolean sizing=gesture==Gesture.RESIZE;
+            if(gesture==Gesture.MARQUEE){
                 var r=area(anchor,e.getPoint());ops.ids.clear();
                 for(Box box:scene.boxes())if(box.node().kind()==Kind.COMPONENT&&r.contains(box.rect())&&!ops.ids.contains(box.node().a()))ops.pick(box.node(),true);
                 actions.note("Выделено фигур · "+ops.ids.size());cancel();return;
@@ -499,7 +517,11 @@ final class Board extends JComponent {
                         if(!original.get("route").isEmpty())original=original.with("bend","");
                         var geo=original.waypoint(waypoint,point,replacePoint);
                         actions.insert(new Changes(scene.model()).geometry(java.util.Map.of(link,geo)));
-                    }else{var dest=hitBox(e.getPoint());if(dest!=null)ops.connect(fromLink,dest.node());}
+                    }else if(contains(e.getPoint())){
+                        var dest=hitBox(e.getPoint());
+                        if(dest!=null&&!dest.auxiliary())ops.connect(fromLink,dest.node());
+                        else actions.note("Отпустите на доступном объекте");
+                    }
                 }catch(IllegalArgumentException ex){actions.note(ex.getMessage());}
                 return;
             }
@@ -508,6 +530,12 @@ final class Board extends JComponent {
             if(b!=null) {
                 try{
                     if(b.node().kind()==Kind.COMPONENT){
+                        var edge=hitEdge(e.getPoint());
+                        if(!sizing && contains(e.getPoint()) && edge!=null && edge.slot()!=null
+                                && scene.model().profile()==Profile.ACTIVITY && b.stencil().activityResource()){
+                            ops.convert(b.node(),edge.slot());
+                            return;
+                        }
                         fit=false;
                         if(sizing){
                             var geo=ops.geo(b.node());
@@ -526,10 +554,10 @@ final class Board extends JComponent {
                 Edge target=hitEdge(e.getPoint());
                 Slot slot=null;
                 if(scene.model().profile()==Profile.SEQUENCE) {
-                    var items=scene.model().roots().stream().filter(n->n.kind()==from.kind()).toList();
+                    var items=scene.model().roots().stream().filter(n->n.kind()==from.kind()&&!n.implicitParticipant()).toList();
                     int index=0;
                     if(from.endpoint()) {
-                        for(Box item:scene.boxes())if(item.style()==Style.HEAD && item.x()<worldX(e.getX()))index++;
+                        for(Box item:scene.boxes())if(item.style()==Style.HEAD && !item.node().implicitParticipant() && item.x()<worldX(e.getX()))index++;
                     } else {
                         for(Edge item:scene.edges())if(item.path().getFirst().y()<worldY(e.getY()))index++;
                     }
@@ -565,7 +593,7 @@ final class Board extends JComponent {
                     g.fill(new Ellipse2D.Double(p.x()-radius,p.y()-radius,2*radius,2*radius));
                 }
             }
-            if(marquee)g.draw(area(anchor,last));
+            if(gesture==Gesture.MARQUEE)g.draw(area(anchor,last));
             if(connecting!=null||bending!=null)g.draw(new Line2D.Double(worldX(anchor.x),worldY(anchor.y),worldX(last.x),worldY(last.y)));
             for(Box b:ops.selected()){
                 g.draw(b.rect());double d=9/zoom;
@@ -575,7 +603,7 @@ final class Board extends JComponent {
                 var r=dragging.rect();
                 double dx=(last.x-anchor.x)/zoom,dy=(last.y-anchor.y)/zoom;
                 dx=snap(dragging.x()+dx)-dragging.x();dy=snap(dragging.y()+dy)-dragging.y();
-                if(resize)r.setRect(r.getX()-dx,r.getY()-dy,r.getWidth()+2*dx,r.getHeight()+2*dy);
+                if(gesture==Gesture.RESIZE)r.setRect(r.getX()-dx,r.getY()-dy,r.getWidth()+2*dx,r.getHeight()+2*dy);
                 else{
                     r.setRect(r.getX()+dx,r.getY()+dy,r.getWidth(),r.getHeight());
                     for(Box b:scene.boxes()){

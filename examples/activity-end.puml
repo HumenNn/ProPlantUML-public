@@ -1,0 +1,10 @@
+@startuml
+|API|
+start
+if (OK?) then (yes)
+  :Answer;
+else (no)
+  :Retry;
+endif
+end
+@enduml

@@ -6,8 +6,12 @@ import proplantuml.layout.*;
 import proplantuml.session.History;
 import proplantuml.storage.FilesLocal;
 import proplantuml.storage.Catalog;
+import proplantuml.storage.DiagramFile;
 import proplantuml.storage.FilesLocal.Document;
 import proplantuml.core.Source;
+import proplantuml.engine.DiagramEngine;
+import proplantuml.engine.DocumentMode;
+import proplantuml.engine.Presentation;
 import java.awt.*;
 import java.awt.event.*;
 import java.io.*;
@@ -139,7 +143,10 @@ public final class Workbench extends JPanel {
             @enduml
             """;
     static final String BLANK="@startuml\nallowmixing\n@enduml\n";
-    private Theme theme=Theme.initial();
+    private Theme theme=ThemeSettings.initial();
+    private Presentation presentation=Presentation.EMPTY,savedPresentation=Presentation.EMPTY;
+    private final JCheckBox strict=new JCheckBox("Строгий PlantUML");
+    private boolean projectFile;
     private final JFrame window;
     private final JButton themeSwitch=button("Тёмная тема",this::toggleTheme);
     private final JPanel top=new JPanel();
@@ -164,7 +171,7 @@ public final class Workbench extends JPanel {
         decision=button("+ Условие",()->tools.add(Kind.IF,null));
     private final JToggleButton order=new JToggleButton("Порядок");
     private final javax.swing.Timer debounce=new javax.swing.Timer(150,e->parse());
-    private final ScheduledThreadPoolExecutor worker=new ScheduledThreadPoolExecutor(1,Thread.ofPlatform().daemon().factory());
+    private final DiagramJobs worker=new DiagramJobs();
     private final ExecutorService io=Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().factory());
     private Future<?> parsing,reviewJob;
     private Problem problem;
@@ -172,6 +179,12 @@ public final class Workbench extends JPanel {
     Workspace workspace;
     private final javax.swing.Timer backup=new javax.swing.Timer(60000,e->snapshot(false));
     private proplantuml.storage.Recovery recovery;
+    void restore(DiagramFile.LanguageDocument snapshot){
+        load(null,snapshot.document(),snapshot.presentation(),snapshot.project());
+        saved=null;
+        title();
+    }
+
     private void forgetRecovery(){if(recovery!=null){recovery.clear();recovery=null;}}
     private Path copies;
     private long copied=-1;
@@ -198,6 +211,8 @@ public final class Workbench extends JPanel {
             +"Shift + рамка выделяет несколько фигур. Ctrl / ⌘ + щелчок меняет выбор.\n"
             +"Тяните правый нижний угол выделенной фигуры для изменения размера.\n"
             +"Alt / Option + перетаскивание между фигурами создаёт стрелку.\n"
+            +"Ресурс Kubernetes на стрелке Activity становится действием.\n"
+            +"Пункт «Соединить с…» позволяет выбрать цель без перетаскивания.\n"
             +"Alt / Option + перетаскивание линии добавляет или двигает точку. Alt + щелчок удаляет её.\n"
             +"Правый щелчок по фигуре, линии или фону открывает команды.\n"
             +"F11 переключает полный экран. Настройки сочетаний — в меню «Холст».\n"
@@ -271,10 +286,11 @@ public final class Workbench extends JPanel {
         Path selected=choose(save,".pproject");
         if(selected==null)return;
         if(save){
-            var pages=workspace.pages().stream().map(w->w.text).toList();
-            fileJob(()->{FilesLocal.save(selected,proplantuml.storage.Pages.encode(pages),null);return true;},
+            var pages=workspace.pages().stream().map(w->new DiagramFile.LanguageDocument(
+                    new Document(w.text,"\n",false,null),w.presentation,w.projectFile)).toList();
+            fileJob(()->{FilesLocal.save(selected,proplantuml.storage.Pages.encodeDiagrams(pages),null);return true;},
                 ok->tools.note("Снимок проекта сохранён. Отдельные файлы не изменены."));
-        }else fileJob(()->proplantuml.storage.Pages.decode(FilesLocal.open(selected).text()),workspace::openPages);
+        }else fileJob(()->proplantuml.storage.Pages.openDiagrams(selected),workspace::openDiagrams);
     }
     void versions(){
         if(busy||committing)return;
@@ -299,12 +315,13 @@ public final class Workbench extends JPanel {
         if(!manual&&copied==revision)return;
         long base=revision;String source=text;Document doc=format;Path prefix=copies;
         var marker=recovery;
+        var drawing=presentation;
         Path target=prefix.resolveSibling(prefix.getFileName()+"."+java.time.LocalDateTime.now().format(
             java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"))+".puml");
         busy=true;
         io.submit(()->{
             try{
-                byte[] content=doc.encode(source);
+                byte[] content=drawing.isEmpty()?doc.encode(source):DiagramFile.encode(doc,source,drawing);
                 FilesLocal.save(target,content,null);
                 boolean marked=marker.mark(target,content);
                 SwingUtilities.invokeLater(()->{
@@ -361,7 +378,7 @@ public final class Workbench extends JPanel {
         if(tools.ready)board.reveal(row);
     }
     private void review(){
-        if(worker.isShutdown())return;
+        if(worker.closed())return;
         if(reviewJob!=null)reviewJob.cancel(false);
         review.showReport(null);
         var scene=tools.ready?board.scene:null;
@@ -376,6 +393,7 @@ public final class Workbench extends JPanel {
     private String text="",saved="";
     private Path path;
     private Document format;
+    private final DiagramEngine engine=new DiagramEngine();
     private long revision;
     private int errorLine=-1;
     private boolean busy,committing;
@@ -388,7 +406,12 @@ public final class Workbench extends JPanel {
     Workbench(JFrame frame,Workspace workspace) {
         super(new BorderLayout());
         window=frame;this.workspace=workspace;
-        debounce.setRepeats(false);worker.setRemoveOnCancelPolicy(true);
+        board.ops.associate=(from,to)->changePresentation(presentation.associate(board.scene.model(),from,to));
+        board.ops.associations=this::editAssociations;
+        board.ops.hasAssociation=node->presentation.links().stream().anyMatch(link->
+                presentation.endpoint(board.scene.model(),link.from())==node ||
+                presentation.endpoint(board.scene.model(),link.to())==node);
+        debounce.setRepeats(false);
         setBackground(theme.paper);
         configureHeader();
         if(workspace==null)add(top,BorderLayout.NORTH);
@@ -464,7 +487,21 @@ public final class Workbench extends JPanel {
 
         footer.setLayout(new BorderLayout(18,0));
         mode.setForeground(theme.accent);var checks=new JPanel(new FlowLayout(FlowLayout.LEFT,6,0));checks.setOpaque(false);
-        checks.add(mode);checks.add(review.toggle);footer.add(checks,BorderLayout.WEST);
+        checks.add(mode);
+        strict.setName("strict-plantuml");
+        strict.setText(Language.tr("Строгий PlantUML"));
+        strict.setOpaque(false);
+        strict.addActionListener(e->{
+            if(strict.isSelected() && !presentation.isEmpty()){
+                strict.setSelected(false);
+                tools.note("Сначала сохраните отдельную копию PlantUML без ассоциаций");
+                return;
+            }
+            board.documentMode=strict.isSelected()?DocumentMode.STRICT:DocumentMode.PROJECT;
+            pending(false);
+            parse();
+        });
+        checks.add(strict);checks.add(review.toggle);footer.add(checks,BorderLayout.WEST);
         status.setMinimumSize(new Dimension(80,22));status.setMaximumSize(new Dimension(1200,22));
         footer.add(status);footer.add(position,BorderLayout.EAST);
         var bottom=new JPanel(new BorderLayout());bottom.add(review);bottom.add(footer,BorderLayout.SOUTH);add(bottom,BorderLayout.SOUTH);
@@ -520,10 +557,10 @@ public final class Workbench extends JPanel {
     void toggleTheme(){
         theme=theme==Theme.DARK?Theme.LIGHT:Theme.DARK;
         applyTheme();
-        theme.remember();
+        ThemeSettings.remember(theme);
     }
     private void applyTheme(){
-        theme.defaults();if(workspace!=null&&workspace.current()==this)workspace.theme(theme);
+        ThemeSettings.defaults(theme);if(workspace!=null&&workspace.current()==this)workspace.theme(theme);
         board.applyTheme(theme);
         setBackground(theme.paper);
         top.setBackground(theme.header);
@@ -610,7 +647,7 @@ public final class Workbench extends JPanel {
         if(workspace==null){
             var brand=label("  ProPlantUML   ");brand.setForeground(Color.WHITE);brand.setFont(font(19,Font.BOLD));
             h.add(brand);
-            var version=label("v0.10.0     ");version.setForeground(new Color(0x9EB9CC));h.add(version);
+            var version=label("v0.11.0     ");version.setForeground(new Color(0x9EB9CC));h.add(version);
             file.setForeground(new Color(0xBBD1E0));h.add(file);h.add(Box.createHorizontalGlue());
             h.setPreferredSize(new Dimension(1,58));
         }else h.setOpaque(false);
@@ -707,7 +744,7 @@ public final class Workbench extends JPanel {
             +"Sequence и Component: простые объявления и связи. См. меню «Создать».\n"
             +"Сохранить · .puml с позициями для ProPlantUML. Другие редакторы строят схему заново.\n"
             +"Экспорт · SVG сохраняет вид схемы. Для чистого текста выберите PlantUML без координат.",
-            "ProPlantUML 0.10.0 · Локальный редактор",JOptionPane.PLAIN_MESSAGE);
+            "ProPlantUML 0.11.0 · Локальный редактор",JOptionPane.PLAIN_MESSAGE);
     }
     void commandsDialog(){
         var menu=new CommandSearch();
@@ -828,21 +865,39 @@ public final class Workbench extends JPanel {
         if(workspace!=null)workspace.title(this,file.getText());else if(window!=null)window.setTitle(name+" — ProPlantUML");
         undo.setEnabled(history.undoable());redo.setEnabled(history.redoable());
     }
-    private boolean dirty(){return !text.equals(saved);}
+    private boolean dirty(){return !text.equals(saved) || !presentation.equals(savedPresentation);}
     private void load(Path p,Document doc){
+        load(p,doc,Presentation.EMPTY,false);
+    }
+
+    private void load(Path p,Document doc,Presentation restored,boolean project){
+        presentation=savedPresentation=restored;
+        projectFile=project;
+        if(!presentation.isEmpty()){
+            strict.setSelected(false);
+            board.documentMode=DocumentMode.PROJECT;
+        }
         if(workspace!=null)workspace.tabs.resetAlias(this);
         forgetRecovery();backup.stop();copies=null;history.clear();path=p;format=doc;saved=doc.text();text=saved;
         order.setSelected(false);updateOrder();board.reorder=false;
         pending(true);review.type.setSelectedItem(Review.Type.AUTO);code.update(text,0);title();parse();
     }
-    private void typed(String value,int before,int after){
-        history.record(text,value,before,after,true);text=value;
+    private void typed(String value,int before,int after,Source.Edit edit){
+        var source=new Source(revision,text);
+        var next=presentation.rebase(source,value,java.util.List.of(edit),false);
+        history.record(text,value,before,after,true,presentation,next);
+        text=value;presentation=next;
         pending(false);title();debounce.restart();
     }
     private void history(boolean reverse){
         var change=history.step(text,reverse);
         if(change==null)return;
-        text=change.text();pending(false);code.update(text,change.caret());title();parse();
+        text=change.text();presentation=change.presentation();
+        if(!presentation.isEmpty() && board.documentMode==DocumentMode.STRICT){
+            strict.setSelected(false);
+            board.documentMode=DocumentMode.PROJECT;
+        }
+        pending(false);code.update(text,change.caret());title();parse();
     }
     private void pending(boolean reset){
         code.clearError();++revision;problem=null;review.showReport(null);committing=false;errorLine=-1;
@@ -852,22 +907,20 @@ public final class Workbench extends JPanel {
         status.setForeground(theme.wire);status.setText(Language.tr("Обновление…"));
     }
     private void parse(){
-        if(worker.isShutdown())return;
+        if(worker.closed())return;
         Source snapshot=new Source(revision,text);
-        parsing=worker.submit(()->{
-            try{
-                Scene scene=Layout.create(Parser.parse(snapshot));
-                SwingUtilities.invokeLater(()->{if(snapshot.revision()==revision)publish(scene,code.row());});
-            }catch(RuntimeException ex){SwingUtilities.invokeLater(()->{
-                if(snapshot.revision()!=revision)return;
-                String message="Не удалось построить схему";
-                if(ex instanceof Problem p){
-                    problem=p;review();errorLine=p.row;code.markError(p.row);message="Строка "+(p.row+1)+" · "+p.getMessage();
-                }
-                status.setForeground(theme.warning);status.setText(message);
-                board.pending(board.scene==null?"Проверьте исходный текст":"Предыдущая версия · правки отключены",false);
-                code.highlight(text);
-            });}
+        var documentMode=board.documentMode;
+        parsing=worker.calculate(()->engine.analyze(snapshot,documentMode),scene->{
+            if(engine.isCurrent(snapshot,revision,text))publish(scene,code.row());
+        },ex->{
+            if(!engine.isCurrent(snapshot,revision,text))return;
+            String message="Не удалось построить схему";
+            if(ex instanceof Problem p){
+                problem=p;review();errorLine=p.row;code.markError(p.row);message="Строка "+(p.row+1)+" · "+p.getMessage();
+            }
+            status.setForeground(theme.warning);status.setText(message);
+            board.pending(board.scene==null?"Проверьте исходный текст":"Предыдущая версия · правки отключены",false);
+            code.highlight(text);
         });
     }
     private void commands(Model m){
@@ -879,41 +932,93 @@ public final class Workbench extends JPanel {
         mode.setText(switch(m.profile()){case ACTIVITY -> "Activity";case COMPONENT -> m.mixed()?"UML":"Component";case SEQUENCE -> "Sequence";});
         commands(m);
         code.highlight(text);
-        tools.ready=true;problem=null;board.publish(scene,row);review();compactBar();
+        Scene displayed=scene.withPresentation(presentation);
+        tools.ready=true;problem=null;board.publish(displayed,row);review();compactBar();
         if(focusAlias!=null){
             m.all().stream().filter(n->n.endpoint()&&n.a().equals(focusAlias)).findFirst().ifPresent(n->jump(n.line()));
             focusAlias=null;
         }
         status.setForeground(scene.overlap()?theme.warning:theme.wire);
-        tools.note(scene.overlap()?"Фигуры перекрываются · порядок можно изменить в разделе «Стиль»":
+        tools.note(displayed.associations().size()<presentation.links().size()
+                ?"Есть ассоциации без однозначной привязки · откройте «Ассоциации проекта»":scene.overlap()?"Фигуры перекрываются · порядок можно изменить в разделе «Стиль»":
                 "Готово   ·   "+m.all().size()+" элементов   ·   Двойной щелчок для изменения");
     }
     private void commit(Changes.Plan plan){
-        if(!tools.ready || plan.base().revision()!=revision || plan.edits().isEmpty())return;
-        Model before=board.scene.model();
+        var before=board.scene;
+        if(!tools.ready || !engine.isCurrent(plan.base(),revision,text)
+                || !engine.belongsTo(before,plan) || plan.edits().isEmpty())return;
         int oldCaret=code.getCaretPosition();
+        var documentMode=board.documentMode;
+        var previousPresentation=presentation;
         committing=true;tools.ready=false;board.pending("",false);
-        parsing=worker.submit(()->{
-            try{
-                String next=plan.result(plan.base().revision());
-                Model after=Parser.parse(new Source(plan.base().revision()+1,next));
-                if(plan.geometry() && !before.roots().equals(after.roots()) && before.profile()!=Profile.COMPONENT)
-                    throw new IllegalArgumentException("Изменение позиции затронуло алгоритм");
-                Scene scene=Layout.create(after);
-                SwingUtilities.invokeLater(()->{
-                    if(revision!=plan.base().revision())return;
-                    int caret=plan.focus()<0?Math.min(next.length(),oldCaret):
-                            after.offset(Math.min(after.lines().size()-1,plan.focus()));
-                    history.record(text,next,oldCaret,caret,false);
-                    committing=false;revision++;text=next;code.update(next,caret);title();publish(scene,code.row());
-                });
-            }catch(RuntimeException ex){SwingUtilities.invokeLater(()->{
-                if(revision!=plan.base().revision())return;
-                committing=false;tools.ready=true;board.publish(board.scene,code.row());
-                tools.note(ex instanceof IllegalArgumentException?"Отменено · "+ex.getMessage():"Изменение отклонено");
-            });}
+        parsing=worker.calculate(()->{
+            Scene scene=engine.prepare(before,plan,documentMode);
+            String next=scene.model().source().text();
+            return new Prepared(scene,previousPresentation.rebase(plan.base(),next,plan.edits(),true));
+        },prepared->{
+            if(!engine.isCurrent(plan.base(),revision,text))return;
+            Model after=prepared.scene().model();
+            String next=after.source().text();
+            int caret=plan.focus()<0?Math.min(next.length(),oldCaret):
+                    after.offset(Math.min(after.lines().size()-1,plan.focus()));
+            history.record(text,next,oldCaret,caret,false,previousPresentation,prepared.presentation());
+            presentation=prepared.presentation();
+            committing=false;revision=after.source().revision();text=next;code.update(next,caret);
+            title();publish(prepared.scene(),code.row());
+        },ex->{
+            if(!engine.isCurrent(plan.base(),revision,text))return;
+            committing=false;tools.ready=true;board.publish(board.scene,code.row());
+            tools.note(ex instanceof IllegalArgumentException?"Отменено · "+ex.getMessage():"Изменение отклонено");
         });
     }
+
+    private record Prepared(Scene scene,Presentation presentation){}
+
+    private void changePresentation(Presentation next){
+        if(!board.ready || board.documentMode==DocumentMode.STRICT || presentation.equals(next))return;
+        long base=revision;
+        if(presentation.isEmpty() && !projectFile && !next.isEmpty() &&
+                JOptionPane.showConfirmDialog(this,Language.tr("Ассоциация сохранится в отдельном файле проекта диаграммы (.ppdiagram). Продолжить?"),
+                        Language.tr("Ассоциации проекта"),JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
+        if(!board.ready || base!=revision)return;
+        int caret=code.getCaretPosition();
+        history.record(text,text,caret,caret,false,presentation,next);
+        presentation=next;
+        pending(false);title();parse();
+    }
+
+    private void editAssociations(){
+        if(!board.ready || presentation.isEmpty()){tools.note("В проекте пока нет ассоциаций");return;}
+        var current=presentation;
+        var model=board.scene.model();
+        var choices=new JComboBox<String>();
+        for(var link:current.links()){
+            var from=current.endpoint(model,link.from());
+            var to=current.endpoint(model,link.to());
+            choices.addItem((from==null?"Уточнить начало":from.label())+" → "+(to==null?"Уточнить конец":to.label()));
+        }
+        String[] options=Language.tr(new String[]{"Уточнить привязку","Удалить","Закрыть"});
+        int action=JOptionPane.showOptionDialog(this,choices,Language.tr("Ассоциации проекта"),
+                JOptionPane.DEFAULT_OPTION,JOptionPane.PLAIN_MESSAGE,null,options,options[2]);
+        if(action<0 || action>=2 || presentation!=current || !board.ready || model!=board.scene.model())return;
+        var link=current.links().get(choices.getSelectedIndex());
+        if(action==1){changePresentation(current.without(link));return;}
+        int missing=current.endpoint(model,link.from())==null?link.from():
+                current.endpoint(model,link.to())==null?link.to():-1;
+        if(missing<0){tools.note("Оба объекта уже привязаны");return;}
+        var anchor=current.anchors().stream().filter(a->a.id()==missing).findFirst().orElseThrow();
+        record Choice(Node node){
+            @Override public String toString(){return (node.line()+1)+" · "+node.label();}
+        }
+        var nodes=model.all().stream().filter(n->n.kind()==anchor.kind()).map(Choice::new).toArray(Choice[]::new);
+        if(nodes.length==0){tools.note("На схеме нет объектов нужного типа");return;}
+        var selected=(Choice)JOptionPane.showInputDialog(this,
+                Language.tr(missing==link.from()?"Выберите начало":"Выберите конец"),
+                Language.tr("Уточнить привязку"),JOptionPane.PLAIN_MESSAGE,null,nodes,nodes[0]);
+        if(selected!=null && presentation==current && board.ready && model==board.scene.model())
+            changePresentation(current.rebind(model,missing,selected.node));
+    }
+
     private void start(String template){
         leave(()->{
             load(null,new Document(template,"\n",false,null));
@@ -933,7 +1038,7 @@ public final class Workbench extends JPanel {
         else if(result==0)save(false,done);
     }
     public void close(){leave(()->{shutdown();if(window!=null)window.dispose();});}
-    void shutdown(){revision++;forgetRecovery();backup.stop();palette.cancelDrag();debounce.stop();worker.shutdownNow();io.shutdown();}
+    void shutdown(){revision++;forgetRecovery();backup.stop();palette.cancelDrag();debounce.stop();worker.close();io.shutdown();}
     private Path choose(boolean saving,String extension){
         var dialog=new FileDialog(window,saving?"Сохранить":Language.tr("Открыть PlantUML"),saving?FileDialog.SAVE:FileDialog.LOAD);
         if(path!=null)dialog.setDirectory(path.getParent().toString());
@@ -966,24 +1071,25 @@ public final class Workbench extends JPanel {
             Path selected=choose(false,".puml");
             if(selected==null)return;
             long base=revision;
-            fileJob(()->FilesLocal.open(selected),doc->{
-                if(revision==base)load(selected,doc);
+            fileJob(()->DiagramFile.open(selected),data->{
+                if(revision==base)load(selected,data.document(),data.presentation(),data.project());
                 else tools.note("Документ изменился. Открытие отменено");
             });
         });
     }
     private void save(boolean copy,Runnable done) {
         if(busy || committing){tools.note("Дождитесь завершения операции");return;}
-        Path target=copy||path==null?choose(true,".puml"):path;
+        boolean structured=projectFile||!presentation.isEmpty();
+        boolean needsProjectCopy=structured&&!projectFile;
+        Path target=copy||path==null||needsProjectCopy?choose(true,structured?".ppdiagram":".puml"):path;
         if(target==null)return;
         String snapshot=text;Document doc=format;boolean same=target.equals(path);
+        var drawing=presentation;
         history.boundary();
         fileJob(()->{
-            byte[] data=doc.encode(snapshot);
-            FilesLocal.save(target,data,same?doc.digest():null);
-            return new Document(snapshot,doc.separator(),doc.bom(),FilesLocal.hash(data));
+            return DiagramFile.save(target,doc,snapshot,drawing,structured,same?doc.digest():null);
         },result->{
-            format=result;saved=result.text();path=target;title();
+            format=result;saved=result.text();savedPresentation=drawing;projectFile=structured;path=target;title();
             tools.note(dirty()?"Записана предыдущая версия. Есть новые изменения":"Сохранено");
             if(done!=null && !dirty())done.run();
         });
@@ -1010,6 +1116,9 @@ public final class Workbench extends JPanel {
     private void export(Export type){
         if(busy||!tools.ready){tools.note("Дождитесь актуальной схемы");return;}
         Scene scene=board.scene;
+        if(type.extension.equals(".puml") && !presentation.isEmpty() &&
+                JOptionPane.showConfirmDialog(this,Language.tr("PlantUML не хранит ассоциации проекта. Экспортировать исходный текст?"),
+                        Language.tr("Экспорт PlantUML"),JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;
         Path target=choose(true,type.extension);
         if(target==null)return;
         if(!tools.ready || board.scene!=scene){tools.note("Схема изменилась. Выберите экспорт снова");return;}

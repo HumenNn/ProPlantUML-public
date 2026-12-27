@@ -16,6 +16,11 @@ public final class Recovery {
             if(!doc.digest().equals(hash))throw new IOException("Содержимое копии изменилось");
             return doc;
         }
+        public DiagramFile.LanguageDocument readDiagram() throws IOException{
+            var doc=FilesLocal.open(path,true);
+            if(!doc.digest().equals(hash))throw new IOException("Содержимое копии изменилось");
+            return DiagramFile.decode(doc);
+        }
     }
     public static Recovery local(){
         try{return new Recovery(Preferences.userRoot().node(KEY));}

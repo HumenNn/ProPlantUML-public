@@ -1,0 +1,9 @@
+@startuml
+start
+if (Успех?) then (да)
+  :Выполнить;
+else (нет)
+  :Повторить;
+endif
+stop
+@enduml

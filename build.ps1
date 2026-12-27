@@ -1,4 +1,4 @@
-param([switch]$Package)
+param([switch]$Package,[switch]$CoreOnly)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $version = (Get-Content -LiteralPath 'VERSION' -Raw).Trim()
@@ -15,6 +15,24 @@ $tests = Join-Path $work 'tests'
 $inputDir = Join-Path $work 'jar'
 New-Item -ItemType Directory -Path $classes,$tests,$inputDir -Force | Out-Null
 try {
+    $core = Join-Path $work 'core'
+    $coreTests = Join-Path $work 'core-tests'
+    $coreJar = Join-Path $work 'ProPlantUML-core.jar'
+    New-Item -ItemType Directory -Path $core,$coreTests -Force | Out-Null
+    $coreSources = @(foreach ($component in @('activity','core','engine','layout')) {
+        Get-ChildItem (Join-Path 'src\main\java\proplantuml' $component) -Recurse -Filter *.java |
+            Sort-Object FullName | ForEach-Object { $_.FullName }
+    })
+    foreach ($renderer in @('Painter','Theme','Symbols','Notation','Svg')) {
+        $coreSources += "src\main\java\proplantuml\desktop\$renderer.java"
+    }
+    Invoke-JdkTool javac (@('--release','21','-encoding','UTF-8','-d',$core) + $coreSources)
+    Invoke-JdkTool javac @('--release','21','-encoding','UTF-8','-cp',$core,'-d',$coreTests,'src\test\java\proplantuml\engine\CoreChecks.java')
+    Invoke-JdkTool java @('-Djava.awt.headless=true','-cp',"$core;$coreTests",'proplantuml.engine.CoreChecks')
+    Invoke-JdkTool jar @('--create','--date=2025-01-01T00:00:00Z','--file',$coreJar,'-C',$core,'.','LICENSE','NOTICE')
+    Invoke-JdkTool jdeps @('--print-module-deps',$coreJar)
+    Copy-Item $coreJar build\ProPlantUML-core.jar -Force
+    if ($CoreOnly) { return }
     $mainSources = @(Get-ChildItem src\main\java -Recurse -Filter *.java | Sort-Object FullName | ForEach-Object { $_.FullName })
     $testSources = @(Get-ChildItem src\test\java -Recurse -Filter *.java | Sort-Object FullName | ForEach-Object { $_.FullName })
     Invoke-JdkTool javac (@('--release','21','-encoding','UTF-8','-d',$classes) + $mainSources)

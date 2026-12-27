@@ -1,0 +1,5 @@
+@startuml
+[Gateway]
+[Store]
+Gateway --> Store : Read
+@enduml

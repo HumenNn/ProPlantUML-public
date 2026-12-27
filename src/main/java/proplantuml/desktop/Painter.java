@@ -128,9 +128,14 @@ public final class Painter {
             g.setFont(Layout.FONT.deriveFont(Font.BOLD,10f));g.setColor(lettering(style,theme.accent));
             g.center(b.node().b().toUpperCase(java.util.Locale.ROOT)+"  ·  "+b.node().a(),b.x(),y+15);
         }
+        double textX=b.x();
+        if(b.style()==Style.ACTION && b.node().activityResource()!=null){
+            new Symbols(g,theme,x+12,b.y()-12,24,24,true,false).draw(b.node().activityResource(),java.util.List.of());
+            textX+=15;
+        }
         g.setFont(Layout.FONT.deriveFont((float)(14*style.scale())));g.setColor(lettering(style,theme.ink));
         double lineY=b.y()-9.5*style.scale()*(b.lines().size()-1)+(title?8:0);
-        for(String row:b.lines()){g.center(row,b.x(),lineY);lineY+=19*style.scale();}
+        for(String row:b.lines()){g.center(row,textX,lineY);lineY+=19*style.scale();}
         if(pinned){g.setColor(theme.accent);g.fill(new Ellipse2D.Double(x+w-11,y+3,8,8));}
     }
     private static BasicStroke dash(){
@@ -185,6 +190,10 @@ public final class Painter {
             g.fill(new Rectangle2D.Double(band.left(),top,band.width(),35));
             g.setFont(Layout.FONT.deriveFont(Font.BOLD));g.setColor(theme.ink);
             g.center(band.name(),band.left()+band.width()/2,top+17);
+        }
+        for(var association:scene.associations()){
+            boolean active=selection==association.from() || selection==association.to();
+            connector(g,association.path(),"..>",active?theme.accent:theme.muted,theme.card,false,active,true);
         }
         for(Layer layer:scene.layers()){
             Box b=layer.box();

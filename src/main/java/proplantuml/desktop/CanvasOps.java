@@ -6,10 +6,15 @@ import javax.swing.*;
 import proplantuml.activity.*;
 import proplantuml.activity.Model.*;
 import proplantuml.layout.Scene.Box;
+import proplantuml.layout.Connections;
+import proplantuml.layout.Scene;
 
 /** Clipboard and multi-selection are local to the editor. Only explicit commands edit source. */
 final class CanvasOps {
     final Board board;
+    java.util.function.BiConsumer<Node,Node> associate=(a,b)->{};
+    Runnable associations=()->{};
+    java.util.function.Predicate<Node> hasAssociation=node->false;
     final Set<String> ids=new LinkedHashSet<>();
     boolean grid,map;
     private Appearance paint;
@@ -143,11 +148,62 @@ final class CanvasOps {
         case 'A'->selectShapes(null);case 'C'->copy();case 'V'->paste();case 'D'->{copy();paste();}
         case 'G'->group(true);case 'U'->group(false);
     }});}
+    boolean canAssociate(Node from,Node to){
+        return board.documentMode==proplantuml.engine.DocumentMode.PROJECT && model().profile()==Profile.ACTIVITY
+                && (from.kind()==Kind.ACTION && to.kind()==Kind.COMPONENT || to.kind()==Kind.ACTION && from.kind()==Kind.COMPONENT);
+    }
     void connect(Node from,Node to){
-        if(to==null||from.kind()!=to.kind()||!to.endpoint())return;
-        String prefix=from.kind()==Kind.COMPONENT&&model().profile()!=Profile.COMPONENT?Parser.DRAW:"";
-        commit(new Changes(model()).insert(new Changes.Slot(model().endRow(),"",false,""),
-            prefix+from.a()+(from.kind()==Kind.PARTICIPANT?" -> ":" --> ")+to.a()));
+        if(canAssociate(from,to)){
+            var snapshot=board.scene;
+            String[] options=Language.tr(new String[]{"Создать ассоциацию","Встроить ресурс в поток","Отмена"});
+            int selected=JOptionPane.showOptionDialog(board,Language.tr("Выберите, как связать действие со свободной фигурой"),
+                    Language.tr("Связь"),JOptionPane.DEFAULT_OPTION,JOptionPane.PLAIN_MESSAGE,null,options,options[0]);
+            if(!board.ready || snapshot!=board.scene)return;
+            if(selected==0){associate.accept(from,to);return;}
+            if(selected!=1)return;
+            requireUnlinked(from.kind()==Kind.COMPONENT?from:to);
+        }
+        var connection=Connections.plan(board.scene,from,to,board.documentMode);
+        if(connection.intent()==Connections.Intent.RELATE){commit(connection.plan());return;}
+        confirmConnection(connection);
+    }
+    private void requireUnlinked(Node resource){
+        if(hasAssociation.test(resource))throw new IllegalArgumentException("Сначала удалите ассоциации ресурса или добавьте отдельное действие");
+    }
+    void convert(Node resource,Changes.Slot slot){
+        requireUnlinked(resource);
+        confirmConnection(Connections.convert(board.scene,resource,slot,board.documentMode));
+    }
+    private void confirmConnection(Connections.Connection connection){
+        var plan=connection.plan();
+        if(plan.edits().isEmpty()){board.actions.note("Переход уже существует");return;}
+        StringBuilder diff=new StringBuilder();
+        for(var e:plan.edits()){
+            e.expected().lines().forEach(line->diff.append("− ").append(line).append('\n'));
+            e.replacement().lines().forEach(line->diff.append("+ ").append(line).append('\n'));
+        }
+        var preview=new JTextArea(diff.toString(),8,42);
+        preview.setEditable(false);
+        String title=connection.intent()==Connections.Intent.CONVERT?"Встроить ресурс в поток":"Изменить порядок выполнения";
+        if(JOptionPane.showConfirmDialog(board,new JScrollPane(preview),Language.tr(title),
+                JOptionPane.OK_CANCEL_OPTION,JOptionPane.PLAIN_MESSAGE)==JOptionPane.OK_OPTION)
+            commit(plan);
+    }
+    private void chooseConnection(Node from){
+        Scene snapshot=board.scene;
+        record Target(Node node){
+            @Override public String toString(){return (node.line()+1)+" · "+node.label();}
+        }
+        var targets=snapshot.boxes().stream().filter(box->!box.auxiliary() && box.node()!=from)
+                .map(Box::node).distinct().filter(node->{
+                    if(canAssociate(from,node))return true;
+                    try{Connections.plan(snapshot,from,node,board.documentMode);return true;}
+                    catch(IllegalArgumentException ex){return false;}
+                }).map(Target::new).toArray(Target[]::new);
+        if(targets.length==0){board.actions.note("На схеме нет доступных целей");return;}
+        var picked=(Target)JOptionPane.showInputDialog(board,Language.tr("Выберите цель связи"),
+                Language.tr("Соединить с…"),JOptionPane.PLAIN_MESSAGE,null,targets,targets[0]);
+        if(picked!=null && snapshot==board.scene && board.ready)connect(from,picked.node());
     }
     private void link(Node n){
         var g=geo(n);
@@ -177,6 +233,8 @@ final class CanvasOps {
         var item=new JMenuItem(Language.tr(title));item.addActionListener(e->guard(run));menu.add(item);
     }
     void menu(JPopupMenu menu,Node n){
+        if(board.documentMode==proplantuml.engine.DocumentMode.PROJECT)item(menu,"Ассоциации проекта…",associations);
+        if(n!=null && Connections.canStart(n))item(menu,"Соединить с…",()->chooseConnection(n));
         if(n!=null&&n.kind()==Kind.LINK)item(menu,"Маршрут и наконечники…",()->link(n));
         if(n!=null){
             item(menu,"Комментарий…",()->{

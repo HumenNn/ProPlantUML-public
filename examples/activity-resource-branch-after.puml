@@ -1,0 +1,10 @@
+@startuml
+start
+if (Успех?) then (да)
+  :Выполнить;
+else (нет)
+  :Service;
+  :Повторить;
+endif
+stop
+@enduml

@@ -340,6 +340,27 @@ final class Language {
             Скрыть мини-карту|Hide minimap
             Привязать к сетке|Snap to grid
             Отключить привязку|Disable snapping
+            Строгий PlantUML|Strict PlantUML
+            Соединить с…|Connect to…
+            Выберите цель связи|Choose a connection target
+            Создать связь|Create connection
+            Создать ассоциацию|Create association
+            Создать ассоциацию или встроить ресурс в поток|Create an association or insert the resource into the flow
+            Встроить ресурс в поток|Insert resource into the flow
+            Изменить порядок выполнения|Change execution order
+            Переход уже существует|The transition already exists
+            Ассоциации проекта|Project associations
+            Ассоциации проекта…|Project associations…
+            Уточнить привязку|Resolve endpoint
+            Выберите начало|Choose source
+            Выберите конец|Choose destination
+            В проекте пока нет ассоциаций|The project has no associations
+            Есть ассоциации без однозначной привязки · откройте «Ассоциации проекта»|Some associations need an endpoint. Open Project associations
+            Выберите допустимую цель на схеме|Choose a valid target on the diagram
+            На схеме нет доступных целей|No compatible targets in this diagram
+            Отпустите на доступном объекте|Release over a compatible node
+            Выберите цель в той же ветви и дорожке|Choose a target in the same branch and swimlane
+            Строгий PlantUML рассчитывает расположение автоматически|Strict PlantUML calculates placement automatically
             Обойти фигуры и уменьшить пересечения|Avoid shapes and reduce crossings
             """.lines().toList()){
             int bar=line.indexOf('¦');if(bar<0)bar=line.indexOf('|');words.put(line.substring(0,bar),line.substring(bar+1));

@@ -1,10 +1,8 @@
 package proplantuml.layout;
 
 import java.util.List;
-import java.util.HashMap;
 import java.util.ArrayList;
-import proplantuml.core.Source;
-import proplantuml.activity.Parser;
+import proplantuml.engine.Presentation;
 import proplantuml.activity.Stencil;
 import java.awt.geom.*;
 import proplantuml.activity.Model;
@@ -14,7 +12,47 @@ import proplantuml.activity.Appearance.*;
 import proplantuml.activity.Model.Node;
 import proplantuml.activity.Changes.Slot;
 
-public record Scene(Model model,List<Box> boxes,List<Edge> edges,Rectangle2D bounds,boolean overlap,List<Band> bands,List<Layer> layers) {
+public record Scene(Model model,List<Box> boxes,List<Edge> edges,Rectangle2D bounds,boolean overlap,List<Band> bands,List<Layer> layers,
+                    List<Association> associations) {
+    public Scene {
+        boxes=List.copyOf(boxes);
+        edges=List.copyOf(edges);
+        bounds=(Rectangle2D)bounds.clone();
+        bands=List.copyOf(bands);
+        layers=List.copyOf(layers);
+        associations=List.copyOf(associations);
+    }
+
+    @Override public Rectangle2D bounds(){return (Rectangle2D)bounds.clone();}
+
+    public Scene(Model model,List<Box> boxes,List<Edge> edges,Rectangle2D bounds,boolean overlap,
+                 List<Band> bands,List<Layer> layers){
+        this(model,boxes,edges,bounds,overlap,bands,layers,List.of());
+    }
+
+    public record Association(Presentation.Link link,Node from,Node to,List<Pt> path) {}
+
+    public Scene withPresentation(Presentation presentation){
+        var byNode=new java.util.IdentityHashMap<Node,Box>();
+        for(var box:boxes)if(!box.auxiliary())byNode.put(box.node(),box);
+        var visible=new ArrayList<Association>();
+        for(var link:presentation.links()){
+            var from=presentation.endpoint(model,link.from());
+            var to=presentation.endpoint(model,link.to());
+            Box a=byNode.get(from), b=byNode.get(to);
+            if(a==null || b==null)continue;
+            double direction=b.x()>=a.x()?1:-1;
+            var first=new Pt(a.x()+direction*a.w()/2,a.y());
+            var last=new Pt(b.x()-direction*b.w()/2,b.y());
+            if(Math.abs(b.x()-a.x())<(a.w()+b.w())/2){
+                direction=b.y()>=a.y()?1:-1;
+                first=new Pt(a.x(),a.y()+direction*a.h()/2);
+                last=new Pt(b.x(),b.y()-direction*b.h()/2);
+            }
+            visible.add(new Association(link,from,to,List.of(first,last)));
+        }
+        return new Scene(model,boxes,edges,bounds,overlap,bands,layers,List.copyOf(visible));
+    }
     public record Layer(Key key,Box box,Edge edge,Appearance style,int level){
         public Node node(){return box!=null?box.node():edge.relation();}
         public String title(){
@@ -48,60 +86,13 @@ public record Scene(Model model,List<Box> boxes,List<Edge> edges,Rectangle2D bou
         return layers.stream().filter(l->(l.box()==null || !l.box().auxiliary()) && seen.add(l.key())).toList();
     }
     public enum Order { BACK, LOWER, RAISE, FRONT }
-    public Changes.Plan reorder(Key key,Order order){
-        var items=new ArrayList<>(selectable());
-        Layer current=items.stream().filter(l->l.key().equals(key)).findFirst().orElseThrow();
-        int i=items.indexOf(current);
-        items.remove(i);
-        int index=switch(order){
-            case BACK->0;case LOWER->Math.max(0,i-1);case RAISE->Math.min(items.size(),i+1);case FRONT->items.size();
-        };
-        var edits=new HashMap<Key,Appearance>();
-        if(index!=i){
-            int low=index==0?items.getFirst().level()-2048:items.get(index-1).level();
-            int high=index==items.size()?items.getLast().level()+2048:items.get(index).level();
-            int middle=(int)(((long)low+high)/2);
-            if(low<middle && middle<high && Math.abs((long)middle)<=1_000_000_000)
-                edits.put(key,current.style().level(middle));
-            else{
-                items.add(index,current);
-                int rank=0;
-                for(var layer:items)edits.put(layer.key(),layer.style().level(rank+=1024));
-            }
-        }
-        return new Changes(model).decorate(edits,key.row());
-    }
-
-    /** Optional Component export: give other renderers relative hints without changing the open document. */
-    public String directionalSource(){
-        if(model.profile()!=Model.Profile.COMPONENT)throw new IllegalArgumentException("Только для Component");
-        var byId=new HashMap<String,Box>();
-        for(Box box:boxes)byId.put(box.node().a(),box);
-        var source=model.source();
-        var edits=new ArrayList<Source.Edit>();
-        for(Node n:model.roots()){
-            if(!n.relation() || n.a().equals(n.b()) || !List.of("-->","->","..>").contains(n.arrow(model)))continue;
-            var from=byId.get(n.a());
-            var to=byId.get(n.b());
-            double dx=to.x()-from.x(),dy=to.y()-from.y();
-            String side=Math.abs(dx)>Math.abs(dy)?(dx>0?"right":"left"):(dy>0?"down":"up");
-            var line=model.line(n.line());
-            String code=line.code();
-            int start=n.a().length();
-            while(Character.isWhitespace(code.charAt(start)))start++;
-            int end=code.indexOf('>',start)+1;
-            String arrow=n.dashed(model)?"."+side+".>":"-"+side+"->";
-            edits.add(source.replace(line.codeStart()+start,line.codeStart()+end,arrow));
-        }
-        String text=source.apply(source.revision(),edits);
-        var check=Parser.parse(new Source(source.revision(),text));
-        if(!check.roots().equals(model.roots()))throw new IllegalArgumentException("Изменились связи");
-        return text;
-    }
+    public Changes.Plan reorder(Key key,Order order){return SceneChanges.reorder(this,key,order);}
+    public String directionalSource(){return SceneChanges.directionalSource(this);}
 
     public record Band(String name,double left,double width) {}
     public enum Style { ACTION, DECISION, START, STOP, JOIN, BAR, HEAD, COMPONENT, LANE, FRAGMENT, OPERAND }
     public record Box(Node node,Style style,double x,double y,double w,double h,List<String> lines) {
+        public Box {lines=List.copyOf(lines);}
         public Stencil stencil(){return Stencil.of(node.b());}
         public boolean overlay(){return frame() || style==Style.COMPONENT && switch(stencil().glyph){
             case SMALL_BOX,THIN,LOLLIPOP,PLUG,SOCKET,CELLS,X_MARK -> true;
@@ -112,10 +103,11 @@ public record Scene(Model model,List<Box> boxes,List<Edge> edges,Rectangle2D bou
         public double top(){return y-h/2;}
         public double bottom(){return y+h/2;}
         public Rectangle2D rect(){return new Rectangle2D.Double(left(),top(),w,h);}
-        public boolean auxiliary(){return style==Style.JOIN||style==Style.LANE;}
+        public boolean auxiliary(){return style==Style.JOIN||style==Style.LANE||node.implicitParticipant();}
     }
     public record Pt(double x,double y) {}
     public record Edge(List<Pt> path,String label,Pt caption,Slot slot,Node relation,boolean dashed,Key key) {
+        public Edge {path=List.copyOf(path);}
         public Pt handle() {
             int best=1;
             double length=-1;
